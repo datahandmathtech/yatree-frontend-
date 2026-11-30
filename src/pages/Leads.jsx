@@ -322,6 +322,7 @@ export default function Leads() {
     const [selectedBankId, setSelectedBankId] = useState('');
     const [paymentScreenshotFile, setPaymentScreenshotFile] = useState(null);
     const [isUploadingScreenshot, setIsUploadingScreenshot] = useState(false);
+    const [isConvertingLead, setIsConvertingLead] = useState(false);
 
     // Travel Agent States
     const [travelAgents, setTravelAgents] = useState([]);
@@ -1522,12 +1523,14 @@ export default function Leads() {
     // Convert Lead to Booking
     const handleConvertSubmit = async (e) => {
         e.preventDefault();
+        if (isConvertingLead || isUploadingScreenshot) return;
         try {
             const adv = Number(advancePayment) || 0;
             if (adv <= 0 && !adminOverride) {
                 alert('Please enter advance received or check admin override checkbox');
                 return;
             }
+            setIsConvertingLead(true);
 
             let screenshotUrl = '';
             if (paymentScreenshotFile) {
@@ -1565,6 +1568,8 @@ export default function Leads() {
             console.error('Error converting lead to booking:', error);
             setIsUploadingScreenshot(false);
             alert(error.response?.data?.message || 'Failed to convert lead to booking');
+        } finally {
+            setIsConvertingLead(false);
         }
     };
 
@@ -7240,8 +7245,8 @@ export default function Leads() {
 
                                 <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
                                     <button type="button" onClick={() => setShowConvertModal(false)} style={{ flex: 1, padding: '12px', background: 'rgba(255,255,255,0.05)', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Cancel</button>
-                                    <button type="submit" disabled={isUploadingScreenshot} style={{ flex: 1, padding: '12px', background: '#22c55e', color: 'white', border: 'none', borderRadius: '8px', cursor: isUploadingScreenshot ? 'not-allowed' : 'pointer', fontWeight: '800' }}>
-                                        {isUploadingScreenshot ? 'Uploading Receipt...' : 'Confirm'}
+                                    <button type="submit" disabled={isUploadingScreenshot || isConvertingLead} style={{ flex: 1, padding: '12px', background: '#22c55e', color: 'white', border: 'none', borderRadius: '8px', cursor: (isUploadingScreenshot || isConvertingLead) ? 'not-allowed' : 'pointer', fontWeight: '800', opacity: (isUploadingScreenshot || isConvertingLead) ? 0.65 : 1 }}>
+                                        {isUploadingScreenshot ? 'Uploading Receipt...' : (isConvertingLead ? 'Confirming...' : 'Confirm')}
                                     </button>
                                 </div>
                             </form>

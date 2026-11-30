@@ -159,6 +159,7 @@ export default function Bookings() {
     const [paymentRef, setPaymentRef] = useState('');
     const [bankAccounts, setBankAccounts] = useState([]);
     const [bankAccountId, setBankAccountId] = useState('');
+    const [savingPayment, setSavingPayment] = useState(false);
 
     // Cancel Form
     const [cancelReason, setCancelReason] = useState('');
@@ -885,7 +886,9 @@ export default function Bookings() {
 
     const handleRecordPayment = async (e) => {
         e.preventDefault();
+        if (savingPayment) return;
         try {
+            setSavingPayment(true);
             if (selectedBooking._id && !String(selectedBooking._id).startsWith('bkg-mock')) {
                 const isCash = paymentMode === 'Cash' || paymentMode === 'Driver Cash';
                 const { data } = await axios.post(`/api/bookings/${selectedBooking._id}/payment`, {
@@ -921,7 +924,9 @@ export default function Bookings() {
             alert('Payment recorded successfully!');
         } catch (error) {
             console.error('Error recording payment:', error);
-            alert('Failed to record payment');
+            alert(error.response?.data?.message || 'Failed to record payment');
+        } finally {
+            setSavingPayment(false);
         }
     };
 
@@ -1996,7 +2001,9 @@ export default function Bookings() {
                                 </div>
                                 <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
                                     <button type="button" onClick={() => setShowPaymentModal(false)} style={{ flex: 1, padding: '10px', background: 'rgba(255,255,255,0.05)', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Cancel</button>
-                                    <button type="submit" style={{ flex: 1, padding: '10px', background: '#22c55e', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '800' }}>Save Payment</button>
+                                    <button type="submit" disabled={savingPayment} style={{ flex: 1, padding: '10px', background: '#22c55e', color: 'white', border: 'none', borderRadius: '8px', cursor: savingPayment ? 'not-allowed' : 'pointer', fontWeight: '800', opacity: savingPayment ? 0.65 : 1 }}>
+                                        {savingPayment ? 'Saving...' : 'Save Payment'}
+                                    </button>
                                 </div>
                             </form>
                         </motion.div>

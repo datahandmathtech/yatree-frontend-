@@ -41,6 +41,7 @@ const ClientLedgers = () => {
     const [ledgerLoading, setLedgerLoading] = useState(false);
     
     const [showPaymentModal, setShowPaymentModal] = useState(false);
+    const [savingClientPayment, setSavingClientPayment] = useState(false);
     const [bankAccounts, setBankAccounts] = useState([]);
     const [paymentData, setPaymentData] = useState({ 
         amount: '', 
@@ -144,7 +145,9 @@ const ClientLedgers = () => {
 
     const handleAddPayment = async (e) => {
         e.preventDefault();
+        if (savingClientPayment) return;
         try {
+            setSavingClientPayment(true);
             const payload = {
                 ...paymentData,
                 bankAccountId: paymentData.paymentMode !== 'Cash' ? paymentData.bankAccountId : undefined
@@ -164,6 +167,8 @@ const ClientLedgers = () => {
             alert('Payment recorded successfully!');
         } catch (error) {
             alert('Error adding payment');
+        } finally {
+            setSavingClientPayment(false);
         }
     };
 
@@ -818,7 +823,7 @@ const ClientLedgers = () => {
                                     <label style={{ display: 'block', marginBottom: '6px', fontSize: '12px', color: 'rgba(255,255,255,0.7)' }}>Description / Reference</label>
                                     <input required type="text" placeholder="e.g. Received via Cash / UTR: 123456" value={paymentData.description} onChange={e => setPaymentData({...paymentData, description: e.target.value})} style={{ width: '100%', padding: '12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '10px', color: 'white' }} />
                                 </div>
-                                <button type="submit" className="btn-primary" style={{ width: '100%', padding: '14px', borderRadius: '12px', border: 'none', fontWeight: '800', fontSize: '15px', cursor: 'pointer', marginTop: '5px' }}>Save Payment</button>
+                                <button type="submit" disabled={savingClientPayment} className="btn-primary" style={{ width: '100%', padding: '14px', borderRadius: '12px', border: 'none', fontWeight: '800', fontSize: '15px', cursor: savingClientPayment ? 'not-allowed' : 'pointer', marginTop: '5px', opacity: savingClientPayment ? 0.65 : 1 }}>{savingClientPayment ? 'Saving...' : 'Save Payment'}</button>
                             </form>
                         </motion.div>
                     </div>
