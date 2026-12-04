@@ -404,7 +404,28 @@ export default function ClientLedgerDrawer({ booking: propBooking, onClose, onAd
             const tripEndDate = eDateObj ? new Date(eDateObj) : tripStartDate;
             const advanceExpectedDate = booking.advanceDate ? new Date(booking.advanceDate) : (cDateObj || tripStartDate);
 
-            const bkgCarPlate = (booking.vehicleNumber || booking.customCarNumber || '').replace(/[\s-]/g, '').toLowerCase();
+            const normPlate = (val) => val ? String(val).split('#')[0].replace(/[\s-]/g, '').toLowerCase() : '';
+            const allowedCarPlates = new Set();
+            [
+                booking.vehicleNumber,
+                booking.customCarNumber,
+                booking.carNumber,
+                booking.vehicle?.carNumber,
+                booking.assignedVehicle?.carNumber,
+                ...(Array.isArray(booking.vehicleNumbers) ? booking.vehicleNumbers : []),
+                ...(Array.isArray(booking.itinerary) ? booking.itinerary.flatMap(it => [it?.vehicleNumber, it?.vehicle?.carNumber, it?.customCarNumber]) : []),
+                ...(Array.isArray(booking.drsDuties) ? booking.drsDuties.flatMap(d => [d?.vehicle?.carNumber, d?.customCarNumber, d?.vehicleNumber]) : [])
+            ].forEach(v => {
+                const p = normPlate(v);
+                if (p && p !== 'outsidecar' && p !== 'tba') allowedCarPlates.add(p);
+            });
+            const matchesAnyBookingCar = (plate) => {
+                if (!plate || allowedCarPlates.size === 0) return true;
+                for (const bp of allowedCarPlates) {
+                    if (bp.includes(plate) || plate.includes(bp)) return true;
+                }
+                return false;
+            };
 
             const bkgLedger = (data || []).filter(entry => {
                 if (entry.type === 'Bill') return false;
@@ -413,9 +434,16 @@ export default function ClientLedgerDrawer({ booking: propBooking, onClose, onAd
                 const desc = (entry.description || '').toLowerCase();
                 const entryDate = entry.date ? new Date(entry.date) : null;
 
-                // 1. Explicit referenceId: If referenceId is present, it MUST match this booking or its duties
-                // NOTE: For Fuel entries, referenceId points to Fuel record, so don't reject Fuel here!
-                if (refId && entry.type !== 'Fuel') {
+                // 1. Explicit referenceId / bookingRef / drsDutyId matching
+                // NOTE: For Fuel entries, referenceId points to Fuel record, so check enriched bookingRef / drsDutyId first.
+                if (entry.type === 'Fuel') {
+                    if (entry.bookingRef && bkgIdStr) {
+                        return String(entry.bookingRef) === bkgIdStr;
+                    }
+                    if (entry.drsDutyId && drsDutyIds.has(String(entry.drsDutyId))) {
+                        return true;
+                    }
+                } else if (refId) {
                     if (refId === bkgIdStr || (leadIdStr && refId === leadIdStr) || drsDutyIds.has(refId)) {
                         return true;
                     }
@@ -423,7 +451,14 @@ export default function ClientLedgerDrawer({ booking: propBooking, onClose, onAd
                     return false;
                 }
 
-                // 2. Booking code in description
+                // 2. Booking code in enriched field or description
+                if (entry.bookingCode) {
+                    const ec = String(entry.bookingCode).trim().toLowerCase();
+                    if (validCodes.some(c => c && (c === ec || c.includes(ec) || ec.includes(c)))) {
+                        return true;
+                    }
+                }
+
                 const hasOurCode = validCodes.length > 0 && validCodes.some(code => code && desc.includes(code));
 
                 // Check if description mentions ANY booking code (e.g. Booking 11/19, Booking 9/28, etc.)
@@ -443,18 +478,20 @@ export default function ClientLedgerDrawer({ booking: propBooking, onClose, onAd
                     return true;
                 }
 
-                // 3. Fuel entries: strictly check trip dates and car plate
+                // 3. Fuel entries: match ANY vehicle assigned across the booking's trip/DRS duties & date window
                 if (entry.type === 'Fuel') {
                     const carMatch = desc.match(/\(([a-z0-9\s-]+)\)/);
-                    if (carMatch) {
-                        const entryPlate = carMatch[1].replace(/[\s-]/g, '').toLowerCase();
-                        if (bkgCarPlate && entryPlate && !bkgCarPlate.includes(entryPlate) && !entryPlate.includes(bkgCarPlate)) {
-                            return false;
-                        }
+                    const entryPlate = normPlate(entry.vehicleNumber || (carMatch ? carMatch[1] : ''));
+                    if (entryPlate && allowedCarPlates.size > 0 && !matchesAnyBookingCar(entryPlate)) {
+                        return false;
                     }
                     if (entryDate && tripStartDate && tripEndDate) {
-                        const fuelMin = new Date(tripStartDate.getTime() - 2 * 86400000);
-                        const fuelMax = new Date(tripEndDate.getTime() + 2 * 86400000);
+                        const sBase = new Date(tripStartDate);
+                        sBase.setUTCHours(0, 0, 0, 0);
+                        const eBase = new Date(tripEndDate);
+                        eBase.setUTCHours(23, 59, 59, 999);
+                        const fuelMin = new Date(sBase.getTime() - 2 * 86400000);
+                        const fuelMax = new Date(eBase.getTime() + 2 * 86400000);
                         return entryDate >= fuelMin && entryDate <= fuelMax;
                     }
                     return false;
@@ -702,12 +739,18 @@ export default function ClientLedgerDrawer({ booking: propBooking, onClose, onAd
     }
     const hasFuelEntry = displayEntries.some(e => e.type === 'Fuel');
     if (!hasFuelEntry && fuelAmt > 0) {
+        const fuelDuty = Array.isArray(booking.drsDuties)
+            ? booking.drsDuties.find(d => d && typeof d === 'object' && (d.guestFuelFilled || Number(d.guestFuelAmount) > 0))
+            : null;
+        const fallbackFuelDate = fuelDuty?.date || booking.travelEndDate || booking.updatedAt || booking.createdAt || new Date();
+        const dutyCar = fuelDuty?.vehicle?.carNumber || fuelDuty?.customCarNumber || fuelDuty?.vehicleNumber;
+        const fallbackFuelCar = dutyCar ? String(dutyCar).split('#')[0].trim() : bookingCarNumber;
         displayEntries.push({
-            date: booking.travelEndDate || booking.updatedAt || booking.createdAt || new Date(),
+            date: fallbackFuelDate,
             type: 'Fuel',
             amount: fuelAmt,
-            vehicleNumber: bookingCarNumber,
-            description: bookingCarNumber ? `Fuel Paid by Guest (${bookingCarNumber}) - Deducted` : 'Fuel Paid by Guest (Deducted)'
+            vehicleNumber: fallbackFuelCar,
+            description: fallbackFuelCar ? `Fuel Paid by Guest (${fallbackFuelCar}) - Deducted` : 'Fuel Paid by Guest (Deducted)'
         });
     }
 

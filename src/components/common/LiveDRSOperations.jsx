@@ -633,6 +633,11 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
             const lastDuty = sortedLinked.length > 0 ? sortedLinked[sortedLinked.length - 1] : null;
             const outsideDutyMatch = sortedLinked.find(d => d.isOutsideCar) || null;
             const displayCarNo = outsideDutyMatch?.customCarNumber || outsideDutyMatch?.vehicle?.carNumber || b.vehicleNumber || lastDuty?.vehicle?.carNumber || lastDuty?.customCarNumber || (Array.isArray(b.itinerary) ? b.itinerary.find(it => it.vehicleNumber)?.vehicleNumber : '') || '';
+            const allBookingCars = [...new Set([
+                b.vehicleNumber,
+                ...sortedLinked.map(d => d.vehicle?.carNumber || d.customCarNumber || d.vehicleNumber),
+                ...(Array.isArray(b.itinerary) ? b.itinerary.map(it => it.vehicleNumber || it.vehicle?.carNumber || it.customCarNumber) : [])
+            ].filter(Boolean).map(v => String(v).split('#')[0].trim()))];
             const isOutsideAssigned = Boolean(outsideDutyMatch || b.isOutsideCar || (Array.isArray(b.itinerary) && b.itinerary.some(it => it.isOutsideCar)));
 
             const endDateStr = normDate(b.travelEndDate) || (lastDuty ? normDate(lastDuty.date) : '') || normDate(b.travelStartDate);
@@ -660,6 +665,8 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                 dutyId: lastDuty?._id || null,
                 bookingObj: {
                     ...b,
+                    vehicleNumbers: allBookingCars,
+                    drsDuties: sortedLinked.length > 0 ? sortedLinked : (b.drsDuties || []),
                     totalAmount,
                     advancePaid,
                     guestFuelFilled,
@@ -5413,7 +5420,8 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                                                                                     advancePaid: ride.advancePaid,
                                                                                     balanceDue: ride.netBalanceDue,
                                                                                     vehicleType: ride.vehicleType,
-                                                                                    vehicleNumber: ride.carNumber,
+                                                                                    vehicleNumber: ride.bookingObj?.vehicleNumber || ride.carNumber,
+                                                                                    vehicleNumbers: ride.bookingObj?.vehicleNumbers || (ride.carNumber ? [ride.carNumber] : []),
                                                                                     driverName: ride.driverName,
                                                                                     pickupLocation: ride.route,
                                                                                     hotel: ride.hotel,
