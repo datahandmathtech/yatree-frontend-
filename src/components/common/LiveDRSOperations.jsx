@@ -75,7 +75,7 @@ const formatTripDate = (dateVal) => {
     return `${day} ${month} ${year}`;
 };
 
-export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalendar }) {
+export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalendar, initialDrsDate, onConsumedInitialDrsDate }) {
     const [duties, setDuties] = useState([]);
     const [loading, setLoading] = useState(false);
     const [dateTab, setDateTab] = useState('both'); // 'today', 'tomorrow', 'both', 'custom', 'range'
@@ -2196,6 +2196,8 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                         onOpenAssign={(duty) => openAssignModal(duty)}
                         onShareWhatsApp={(duty) => handleShareWhatsApp(duty)}
                         onOpenDailyBreakdown={(dateStr) => openDailyBreakdownDrawer(dateStr)}
+                        initialFilterDate={initialDrsDate}
+                        onConsumedInitialDate={onConsumedInitialDrsDate}
                     />
                 </div>
             ) : (

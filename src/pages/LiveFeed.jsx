@@ -126,6 +126,7 @@ const LiveFeed = () => {
     const [events, setEvents] = useState([]);
     const [assigningEventId, setAssigningEventId] = useState(null);
     const [viewerUrl, setViewerUrl] = useState(null);
+    const [drsInitialDate, setDrsInitialDate] = useState(null);
     const dateInputRef = useRef(null);
 
     useEffect(() => {
@@ -534,7 +535,10 @@ const LiveFeed = () => {
                     selectedCompany={selectedCompany}
                     theme={theme}
                     onNavigateToDRS={(date) => {
-                        if (date) setSelectedDate(date);
+                        if (date) {
+                            setSelectedDate(date);
+                            setDrsInitialDate(date);
+                        }
                         setViewMode('drs');
                     }}
                 />
@@ -543,6 +547,8 @@ const LiveFeed = () => {
                     selectedCompany={selectedCompany}
                     theme={theme}
                     onOpenCalendar={() => setViewMode('calendar')}
+                    initialDrsDate={drsInitialDate}
+                    onConsumedInitialDrsDate={() => setDrsInitialDate(null)}
                 />
             ) : (
                 <>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import axios from '../../api/axios';
 import { 
     Calendar, Plus, Phone, MessageSquare, Edit3, Trash2, 
@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import PremiumDateInput from './PremiumDateInput';
-import { todayIST } from '../../utils/istUtils';
+import { todayIST, toISTDateString } from '../../utils/istUtils';
 
 // Formats date into short key like "1-10", "2-10" using IST
 const getShortDateKey = (dateVal) => {
@@ -61,7 +61,9 @@ export default function LiveDRSExcelView({
     onOpenEditDuty,
     onOpenAssign,
     onShareWhatsApp,
-    onOpenDailyBreakdown
+    onOpenDailyBreakdown,
+    initialFilterDate,
+    onConsumedInitialDate
 }) {
     // Mode: 'month' (Full Month Sheet), 'single' (Single Date Sheet), 'range' (Date Range Sheet)
     const [filterMode, setFilterMode] = useState('month');
@@ -219,6 +221,14 @@ export default function LiveDRSExcelView({
     const [inlineFormData, setInlineFormData] = useState({});
     const [savingInline, setSavingInline] = useState(false);
 
+    useEffect(() => {
+        if (initialFilterDate && /^\d{4}-\d{2}-\d{2}$/.test(initialFilterDate)) {
+            setSingleDate(initialFilterDate);
+            setFilterMode('single');
+            if (onConsumedInitialDate) onConsumedInitialDate();
+        }
+    }, [initialFilterDate, onConsumedInitialDate]);
+
     const MONTH_NAMES = [
         'January', 'February', 'March', 'April', 'May', 'June',
         'July', 'August', 'September', 'October', 'November', 'December'
@@ -309,7 +319,8 @@ export default function LiveDRSExcelView({
     };
 
     const handlePrevDay = () => {
-        const d = new Date(singleDate);
+        const parts = String(singleDate || todayIST()).split('-').map(Number);
+        const d = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
         d.setDate(d.getDate() - 1);
         const y = d.getFullYear();
         const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -318,7 +329,8 @@ export default function LiveDRSExcelView({
     };
 
     const handleNextDay = () => {
-        const d = new Date(singleDate);
+        const parts = String(singleDate || todayIST()).split('-').map(Number);
+        const d = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
         d.setDate(d.getDate() + 1);
         const y = d.getFullYear();
         const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -326,7 +338,7 @@ export default function LiveDRSExcelView({
         setSingleDate(`${y}-${m}-${day}`);
     };
 
-    // Filter duties by Mode (Month, Single Date, Range) and Search
+    // Filter duties by Mode (Month, Single Date, Range) first, then apply Search
     const filteredDuties = useMemo(() => {
         const allValid = (duties || []).filter(duty => {
             if (!duty || !duty.date) return false;
@@ -335,62 +347,10 @@ export default function LiveDRSExcelView({
             return !isNaN(d.getTime());
         });
 
-        const hasSearch = Boolean(searchFilter.trim());
-        if (hasSearch) {
-            const q = searchFilter.toLowerCase().trim();
-            const directMatches = allValid.filter(duty => {
-                const guest = (duty.clientName || '').toLowerCase();
-                const mob = (duty.mobileNumber || '').toString().toLowerCase();
-                const hotel = (duty.hotel || '').toLowerCase();
-                const dutyText = (duty.duty || duty.itinerary || '').toLowerCase();
-                const car = (duty.carType || duty.customCarNumber || duty.vehicle?.carNumber || '').toLowerCase();
-                const drv = (duty.driver?.name || duty.customDriverName || '').toLowerCase();
-                const bkgId = (duty.bookingId || '').toLowerCase();
-
-                return guest.includes(q) || mob.includes(q) || hotel.includes(q) ||
-                    dutyText.includes(q) || car.includes(q) || drv.includes(q) || bkgId.includes(q);
-            });
-
-            // Include all cross-month / multi-day sibling duties of any matched booking or guest package
-            const matchedRefIds = new Set();
-            const matchedCodes = new Set();
-            const matchedGuestKeys = new Set();
-
-            directMatches.forEach(d => {
-                const refId = d.bookingRef?._id ? String(d.bookingRef._id) : (typeof d.bookingRef === 'string' ? d.bookingRef : '');
-                if (refId) matchedRefIds.add(refId);
-                const code = (d.bookingId && d.bookingId !== 'DIRECT' && d.bookingId !== 'N/A') ? String(d.bookingId).trim() : '';
-                if (code) matchedCodes.add(code);
-                const guestName = (d.clientName || '').trim().toLowerCase();
-                const guestMob = String(d.mobileNumber || '').trim();
-                if (guestName) matchedGuestKeys.add(`${guestName}|${guestMob}`);
-            });
-
-            const directIds = new Set(directMatches.map(d => String(d._id)));
-            return allValid.filter(d => {
-                if (directIds.has(String(d._id))) return true;
-                const refId = d.bookingRef?._id ? String(d.bookingRef._id) : (typeof d.bookingRef === 'string' ? d.bookingRef : '');
-                if (refId && matchedRefIds.has(refId)) return true;
-                const code = (d.bookingId && d.bookingId !== 'DIRECT' && d.bookingId !== 'N/A') ? String(d.bookingId).trim() : '';
-                if (code && matchedCodes.has(code)) return true;
-                const guestName = (d.clientName || '').trim().toLowerCase();
-                const guestMob = String(d.mobileNumber || '').trim();
-                if (guestName && matchedGuestKeys.has(`${guestName}|${guestMob}`)) return true;
-                return false;
-            });
-        }
-
-        return allValid.filter(duty => {
-            const d = new Date(duty.date);
-            const istString = d.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
-            const istDate = new Date(istString);
-            const m = istDate.getMonth() + 1; // 1 to 12
-            const y = istDate.getFullYear();
-
-            const yyyy = istDate.getFullYear();
-            const mm = String(istDate.getMonth() + 1).padStart(2, '0');
-            const dd = String(istDate.getDate()).padStart(2, '0');
-            const dutyDateStr = `${yyyy}-${mm}-${dd}`;
+        const dateFiltered = allValid.filter(duty => {
+            const dutyDateStr = toISTDateString(duty.date);
+            if (!dutyDateStr) return false;
+            const [y, m] = dutyDateStr.split('-').map(Number);
 
             if (filterMode === 'month') {
                 if (selectedMonth !== 'all') {
@@ -409,6 +369,38 @@ export default function LiveDRSExcelView({
 
             return true;
         });
+
+        const hasSearch = Boolean(searchFilter.trim());
+        if (!hasSearch) {
+            return dateFiltered;
+        }
+
+        const q = searchFilter.toLowerCase().trim();
+        const qNorm = q.replace(/[^a-z0-9]/g, '');
+
+        return dateFiltered.filter(duty => {
+            const guest = (duty.clientName || '').toLowerCase();
+            const mob = (duty.mobileNumber || '').toString().toLowerCase();
+            const hotel = (duty.hotel || '').toLowerCase();
+            const dutyText = (duty.duty || duty.itinerary || '').toLowerCase();
+            const carType = (duty.carType || '').toLowerCase();
+            const customCar = (duty.customCarNumber || '').toLowerCase();
+            const vehCar = (duty.vehicle?.carNumber || '').toLowerCase();
+            const vehModel = (duty.vehicle?.model || duty.vehicle?.type || '').toLowerCase();
+            const drv = (duty.driver?.name || duty.customDriverName || '').toLowerCase();
+            const bkgId = (duty.bookingId || '').toLowerCase();
+            const vendor = (duty.vendorName || duty.ownerName || '').toLowerCase();
+
+            const plateMatch = Boolean(qNorm) && (
+                customCar.replace(/[^a-z0-9]/g, '').includes(qNorm) ||
+                vehCar.replace(/[^a-z0-9]/g, '').includes(qNorm)
+            );
+
+            return guest.includes(q) || mob.includes(q) || hotel.includes(q) ||
+                dutyText.includes(q) || carType.includes(q) || customCar.includes(q) ||
+                vehCar.includes(q) || vehModel.includes(q) || drv.includes(q) ||
+                bkgId.includes(q) || vendor.includes(q) || plateMatch;
+        });
     }, [duties, filterMode, selectedMonth, selectedYear, singleDate, rangeFrom, rangeTo, searchFilter]);
 
     // Group duties by Date
@@ -417,7 +409,7 @@ export default function LiveDRSExcelView({
 
         filteredDuties.forEach(duty => {
             const dateKey = getShortDateKey(duty.date);
-            const fullDateStr = duty.date ? new Date(duty.date).toISOString().split('T')[0] : '';
+            const fullDateStr = duty.date ? toISTDateString(duty.date) : '';
 
             if (!groups[dateKey]) {
                 groups[dateKey] = {
@@ -683,6 +675,7 @@ export default function LiveDRSExcelView({
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                         <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.05)', borderRadius: '11px', padding: '3px', border: '1px solid rgba(255,255,255,0.08)' }}>
                             <button
+                                type="button"
                                 onClick={() => setFilterMode('month')}
                                 style={{
                                     padding: '6px 12px',
@@ -704,6 +697,7 @@ export default function LiveDRSExcelView({
                             </button>
 
                             <button
+                                type="button"
                                 onClick={() => setFilterMode('single')}
                                 style={{
                                     padding: '6px 12px',
@@ -725,6 +719,7 @@ export default function LiveDRSExcelView({
                             </button>
 
                             <button
+                                type="button"
                                 onClick={() => setFilterMode('range')}
                                 style={{
                                     padding: '6px 12px',

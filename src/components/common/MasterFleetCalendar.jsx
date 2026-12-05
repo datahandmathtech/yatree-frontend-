@@ -137,10 +137,10 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
     const [assigningBooking, setAssigningBooking] = useState(null);
     const [showAssignDriverModal, setShowAssignDriverModal] = useState(false);
 
-    const handleOpenAssignment = async () => {
+    const handleOpenAssignment = async (targetDuty = null) => {
         let bkg = null;
-        const primaryDuty = selectedCellData?.slot?.duties?.[0];
-        const bkgId = packageBookingId || primaryDuty?.bookingId;
+        const primaryDuty = targetDuty || selectedCellData?.slot?.duties?.[0];
+        const bkgId = (!targetDuty && packageBookingId) ? packageBookingId : primaryDuty?.bookingId;
         const bkgRef = primaryDuty?.bookingRef?._id || primaryDuty?.bookingRef;
         const clientName = primaryDuty?.clientName;
 
@@ -652,12 +652,19 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
             const matchingBkg = bookings.find(b => b.bookingId === bkgId);
 
             if (matchingBkg && Array.isArray(matchingBkg.itinerary) && matchingBkg.itinerary.length > 1) {
+                const usedMatchIds = new Set();
                 const combinedDays = matchingBkg.itinerary.map((it, idx) => {
                     const itDateStr = it.date ? toISTDateString(it.date) : '';
-                    const matchedDuty = matches.find(d => d.date && toISTDateString(d.date) === itDateStr)
-                        || matches.find(d => Number(d.dayNo) === (it.dayNo || idx + 1));
+                    const itCarLast4 = (it.vehicleNumber || it.customCarNumber || '').replace(/[^0-9]/g, '').slice(-4);
+                    const matchedDuty =
+                        (itCarLast4 && matches.find(d => !usedMatchIds.has(String(d._id)) && d.date && toISTDateString(d.date) === itDateStr && ((d.vehicle?.carNumber || d.customCarNumber || '').replace(/[^0-9]/g, '').slice(-4) === itCarLast4)))
+                        || matches.find(d => !usedMatchIds.has(String(d._id)) && d.date && toISTDateString(d.date) === itDateStr)
+                        || matches.find(d => !usedMatchIds.has(String(d._id)) && Number(d.dayNo) === (it.dayNo || idx + 1));
 
-                    if (matchedDuty) return matchedDuty;
+                    if (matchedDuty) {
+                        usedMatchIds.add(String(matchedDuty._id));
+                        return matchedDuty;
+                    }
 
                     return {
                         _id: it._id || `itin_${idx}`,
@@ -797,8 +804,7 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
         document.body.removeChild(link);
     };
 
-    // Package view helper computations for Detail Modal
-    // If a car has multiple duties on the same day, prioritize the multi-duty day view with earliest duty first
+    // Package & Multi-Duty table view helper computations for Detail Modal
     const isPackageView = Boolean(
         selectedCellData &&
         !selectedCellData.isOS &&
@@ -817,27 +823,82 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
         return [...selectedCellData.osDuties].sort((a, b) => parseDutyTimeToMinutes(a.time) - parseDutyTimeToMinutes(b.time));
     }, [selectedCellData]);
 
-    const totalPackageFare = isPackageView
-        ? selectedPackageDuties.reduce((acc, d) => acc + Number(d.revenue || d.totalAmount || 0), 0)
+    const isDayDutiesTableView = Boolean(
+        selectedCellData &&
+        !selectedCellData.isOS &&
+        !isPackageView &&
+        sortedSlotDuties.length > 0
+    );
+
+    const isTableDutyView = isPackageView || isDayDutiesTableView;
+    const modalTableDuties = isPackageView ? selectedPackageDuties : sortedSlotDuties;
+
+    const totalPackageFare = isTableDutyView
+        ? modalTableDuties.reduce((acc, d) => acc + Number(d.revenue || d.totalAmount || 0), 0)
         : 0;
 
-    const packageDriver = isPackageView
-        ? (selectedPackageDuties.find(d => d.driver?.name || d.customDriverName)?.driver || selectedCellData?.vehicle?.currentDriver)
-        : null;
+    // Resolve driver strictly from the clicked cell/date/vehicle first (fixes multi-day car/driver switches like Mr. Rai 9836 on 06-07)
+    const clickedCarLast4 = String(selectedCellData?.vehicle?.number || '').replace(/[^0-9]/g, '').slice(-4);
+    const clickedDateStr = selectedCellData?.dateStr || '';
 
-    const packageDriverName = packageDriver?.name ||
-        (isPackageView ? selectedPackageDuties.find(d => d.customDriverName)?.customDriverName : null) ||
-        selectedCellData?.vehicle?.currentDriver?.name ||
-        'Fleet Driver';
+    const matchingCellDuty = useMemo(() => {
+        if (!selectedCellData || selectedCellData.isOS) return null;
+        if (sortedSlotDuties.length > 0) {
+            const withDrv = sortedSlotDuties.find(d => d.driver?.name || d.customDriverName);
+            if (withDrv) return withDrv;
+        }
+        if (selectedPackageDuties.length > 0) {
+            const byDateAndCar = selectedPackageDuties.find(d => {
+                const dDate = d.date ? toISTDateString(d.date) : '';
+                const dLast4 = String(d.vehicle?.carNumber || d.customCarNumber || '').replace(/[^0-9]/g, '').slice(-4);
+                return dDate === clickedDateStr && (!clickedCarLast4 || dLast4 === clickedCarLast4) && (d.driver?.name || d.customDriverName);
+            });
+            if (byDateAndCar) return byDateAndCar;
 
-    const packageDriverPhone = packageDriver?.phone ||
-        packageDriver?.mobile ||
-        selectedCellData?.vehicle?.currentDriver?.mobile ||
-        '';
+            const byCar = clickedCarLast4 ? selectedPackageDuties.find(d => {
+                const dLast4 = String(d.vehicle?.carNumber || d.customCarNumber || '').replace(/[^0-9]/g, '').slice(-4);
+                return dLast4 === clickedCarLast4 && (d.driver?.name || d.customDriverName);
+            }) : null;
+            if (byCar) return byCar;
+
+            return selectedPackageDuties.find(d => d.driver?.name || d.customDriverName) || null;
+        }
+        return null;
+    }, [selectedCellData, sortedSlotDuties, selectedPackageDuties, clickedDateStr, clickedCarLast4]);
+
+    const dayUniqueDrivers = useMemo(() => {
+        if (!isDayDutiesTableView) return [];
+        const map = new Map();
+        sortedSlotDuties.forEach(d => {
+            const name = (d.driver?.name || d.customDriverName || '').trim();
+            if (!name) return;
+            const phone = d.driver?.mobile || d.driver?.phone || d.driverMobile || '';
+            if (!map.has(name)) map.set(name, phone);
+        });
+        return Array.from(map.entries()).map(([name, phone]) => ({ name, phone }));
+    }, [isDayDutiesTableView, sortedSlotDuties]);
+
+    const packageDriverName = isDayDutiesTableView
+        ? (dayUniqueDrivers.length > 0
+            ? dayUniqueDrivers.map(d => d.name).join(', ')
+            : (selectedCellData?.vehicle?.currentDriver?.name || 'Not Assigned'))
+        : (matchingCellDuty?.driver?.name ||
+            matchingCellDuty?.customDriverName ||
+            selectedCellData?.vehicle?.currentDriver?.name ||
+            'Fleet Driver');
+
+    const packageDriverPhone = isDayDutiesTableView
+        ? (dayUniqueDrivers.length === 1 ? dayUniqueDrivers[0].phone : '')
+        : (matchingCellDuty?.driver?.mobile ||
+            matchingCellDuty?.driver?.phone ||
+            matchingCellDuty?.driverMobile ||
+            (matchingCellDuty ? '' : (selectedCellData?.vehicle?.currentDriver?.mobile || '')));
 
     const packageBookingId = isPackageView
         ? (selectedPackageDuties.find(d => d.bookingId)?.bookingId || selectedCellData?.slot?.duties?.[0]?.bookingId)
-        : null;
+        : (isDayDutiesTableView
+            ? ([...new Set(sortedSlotDuties.map(d => d.bookingId).filter(Boolean))].join(', ') || null)
+            : null);
 
     return (
         <div style={{
@@ -1488,16 +1549,19 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                             </div>
                                                         </div>
                                                     ) : (
-                                                        <div style={{
-                                                            display: 'flex',
-                                                            flexDirection: 'column',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            gap: '1px',
-                                                            padding: '1px 2px',
-                                                            height: '100%',
-                                                            overflow: 'hidden'
-                                                        }}>
+                                                        <div
+                                                            style={{
+                                                                display: 'flex',
+                                                                flexDirection: 'column',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                gap: '1px',
+                                                                padding: '1px 2px',
+                                                                height: '100%',
+                                                                overflow: 'hidden'
+                                                            }}
+                                                            title={`${slot.guestDisplay || 'Guest'} • Driver: ${slot.driverDisplay || 'Not Assigned'} • ${slot.duties[0]?.duty || slot.duties[0]?.itinerary || slot.tripTypeDisplay}`}
+                                                        >
                                                             {/* Guest Name */}
                                                             <span
                                                                 style={{
@@ -1859,7 +1923,7 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                 border: '1px solid rgba(255, 255, 255, 0.15)',
                                 borderRadius: '18px',
                                 width: '100%',
-                                maxWidth: isPackageView ? '1060px' : '650px',
+                                maxWidth: isTableDutyView ? '1080px' : '650px',
                                 maxHeight: '88vh',
                                 overflow: 'hidden',
                                 display: 'flex',
@@ -1893,7 +1957,7 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                             </>
                                         )}
 
-                                        {isPackageView && (
+                                        {isPackageView ? (
                                             <span style={{
                                                 fontSize: '11px',
                                                 fontWeight: '900',
@@ -1905,7 +1969,19 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                             }}>
                                                 MULTI-DAY TOUR ({selectedPackageDuties.length} DAYS)
                                             </span>
-                                        )}
+                                        ) : isDayDutiesTableView && sortedSlotDuties.length > 1 ? (
+                                            <span style={{
+                                                fontSize: '11px',
+                                                fontWeight: '900',
+                                                padding: '3px 8px',
+                                                borderRadius: '6px',
+                                                background: 'linear-gradient(135deg, #eab308 0%, #ca8a04 100%)',
+                                                color: '#000000',
+                                                letterSpacing: '0.5px'
+                                            }}>
+                                                {sortedSlotDuties.length} DUTIES ASSIGNED
+                                            </span>
+                                        ) : null}
                                     </div>
                                 </div>
 
@@ -2014,10 +2090,10 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                             })}
                                         </div>
                                     </div>
-                                ) : isPackageView ? (
-                                    /* IMAGE 2: COMPLETE MULTI-DAY PACKAGE BREAKDOWN TABLE */
+                                ) : isTableDutyView ? (
+                                    /* UNIFIED EXCEL-STYLE BREAKDOWN TABLE FOR MULTI-DAY PACKAGES & 1/2/3/4+ DUTIES */
                                     <div>
-                                        {/* Top Package Details Banner */}
+                                        {/* Top Details Banner */}
                                         <div style={{
                                             display: 'flex',
                                             flexWrap: 'wrap',
@@ -2065,7 +2141,7 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                 )}
                                             </div>
 
-                                            {/* Package Badge */}
+                                            {/* Summary Badge */}
                                             <div style={{
                                                 background: 'linear-gradient(135deg, #eab308 0%, #ca8a04 100%)',
                                                 color: '#000000',
@@ -2076,11 +2152,14 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                 letterSpacing: '0.3px',
                                                 boxShadow: '0 4px 12px rgba(234, 179, 8, 0.3)'
                                             }}>
-                                                PACKAGE ({selectedPackageDuties.length} DAYS • TOTAL ₹{totalPackageFare.toLocaleString('en-IN')})
+                                                {isPackageView
+                                                    ? `PACKAGE (${selectedPackageDuties.length} DAYS • TOTAL ₹${totalPackageFare.toLocaleString('en-IN')})`
+                                                    : `${modalTableDuties.length} ${modalTableDuties.length === 1 ? 'DUTY' : 'DUTIES'} • TOTAL ₹${totalPackageFare.toLocaleString('en-IN')}`
+                                                }
                                             </div>
                                         </div>
 
-                                        {/* Breakdown Table Matching Image 2 */}
+                                        {/* Clean Breakdown Table */}
                                         <div style={{
                                             overflowX: 'auto',
                                             borderRadius: '10px',
@@ -2102,6 +2181,7 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                         <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8' }}>Guest Mob</th>
                                                         <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8', textAlign: 'center' }}>Time</th>
                                                         <th style={{ padding: '10px 14px', borderRight: '1px solid #d4d4d8' }}>Duty</th>
+                                                        <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8' }}>Driver</th>
                                                         <th style={{ padding: '10px 14px', borderRight: '1px solid #d4d4d8', textAlign: 'right', fontWeight: '950', color: '#000000' }}>
                                                             ₹{totalPackageFare.toLocaleString('en-IN')}
                                                         </th>
@@ -2109,12 +2189,18 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {selectedPackageDuties.map((duty, idx) => {
+                                                    {modalTableDuties.map((duty, idx) => {
                                                         const dutyDateStr = duty.date ? toISTDateString(duty.date) : '';
-                                                        const isSelectedDay = dutyDateStr === selectedCellData.dateStr;
+                                                        const isSelectedDay = isPackageView
+                                                            ? dutyDateStr === selectedCellData.dateStr
+                                                            : idx === 0;
                                                         const dateDisplay = formatDayMonth(duty.date);
                                                         const dayNumber = duty.dayNo || (idx + 1);
                                                         const fare = Number(duty.revenue || duty.totalAmount || 0);
+                                                        const rowDriverName = duty.driver?.name || duty.customDriverName || 'Not Assigned';
+                                                        const rowCarLast4 = String(duty.vehicle?.carNumber || duty.customCarNumber || '').replace(/[^0-9]/g, '').slice(-4);
+                                                        const showCarDiff = isPackageView && rowCarLast4 && clickedCarLast4 && rowCarLast4 !== clickedCarLast4;
+                                                        const cOutDisplay = duty.cOut || duty.checkOut || (duty.bookingRef?.travelEndDate ? formatDayMonth(duty.bookingRef.travelEndDate) : (duty.status === 'Completed' ? '✓' : '-'));
 
                                                         return (
                                                             <tr
@@ -2127,10 +2213,10 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                                     transition: 'background 0.15s ease'
                                                                 }}
                                                             >
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', textAlign: 'center', fontWeight: '900', color: isSelectedDay ? '#38bdf8' : '#ffffff' }}>
+                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', textAlign: 'center', fontWeight: '900', color: isSelectedDay ? '#38bdf8' : '#ffffff', whiteSpace: 'nowrap' }}>
                                                                     {dateDisplay}
                                                                 </td>
-                                                                <td style={{ padding: '10px 10px', borderRight: '1px solid #334155', textAlign: 'center' }}>
+                                                                <td style={{ padding: '10px 10px', borderRight: '1px solid #334155', textAlign: 'center', whiteSpace: 'nowrap' }}>
                                                                     <span style={{
                                                                         padding: '2px 8px',
                                                                         borderRadius: '4px',
@@ -2139,19 +2225,22 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                                         fontWeight: '800',
                                                                         fontSize: '11.5px'
                                                                     }}>
-                                                                        Day {dayNumber}
+                                                                        {isPackageView ? `Day ${dayNumber}` : `#${idx + 1}`}
                                                                     </span>
                                                                 </td>
                                                                 <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', color: '#cbd5e1' }}>
-                                                                    {duty.hotel || '-'}
+                                                                    {duty.hotel || duty.pickupPoint || '-'}
                                                                 </td>
                                                                 <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', fontWeight: '800', color: '#ffffff' }}>
-                                                                    {duty.clientName || 'Guest'}
+                                                                    <div>{duty.clientName || 'Guest'}</div>
+                                                                    {!isPackageView && duty.bookingId && (
+                                                                        <div style={{ fontSize: '10.5px', color: '#fbbf24', fontWeight: '700' }}>#{duty.bookingId}</div>
+                                                                    )}
                                                                 </td>
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', color: '#38bdf8', fontWeight: '700' }}>
+                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', color: '#38bdf8', fontWeight: '700', whiteSpace: 'nowrap' }}>
                                                                     {duty.mobileNumber || '-'}
                                                                 </td>
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', textAlign: 'center' }}>
+                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', textAlign: 'center', whiteSpace: 'nowrap' }}>
                                                                     {duty.time || duty.pickupTime ? (
                                                                         <span style={{
                                                                             padding: '2px 6px',
@@ -2165,132 +2254,51 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                                         </span>
                                                                     ) : '-'}
                                                                 </td>
-                                                                <td style={{ padding: '10px 14px', borderRight: '1px solid #334155', color: '#e2e8f0' }}>
-                                                                    {duty.duty || duty.itinerary || 'Regular Duty'}
+                                                                <td style={{ padding: '10px 14px', borderRight: '1px solid #334155', color: '#e2e8f0', fontWeight: '600' }}>
+                                                                    {duty.duty || duty.itinerary || duty.sightseeing || duty.route || 'Regular Duty'}
                                                                 </td>
-                                                                <td style={{ padding: '10px 14px', borderRight: '1px solid #334155', textAlign: 'right', fontWeight: '900', color: '#4ade80' }}>
+                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', color: '#fbbf24', fontWeight: '700', whiteSpace: 'nowrap' }}>
+                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'space-between' }}>
+                                                                        <span>
+                                                                            {rowDriverName}
+                                                                            {showCarDiff && (
+                                                                                <span style={{ marginLeft: '5px', fontSize: '10.5px', color: '#94a3b8', fontWeight: '600' }}>
+                                                                                    ({rowCarLast4})
+                                                                                </span>
+                                                                            )}
+                                                                        </span>
+                                                                        {!isPackageView && modalTableDuties.length > 1 && (duty.bookingId || duty.bookingRef) && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleOpenAssignment(duty)}
+                                                                                title="Assign Driver & Vehicle for this duty"
+                                                                                style={{
+                                                                                    padding: '2px 6px',
+                                                                                    borderRadius: '5px',
+                                                                                    background: 'rgba(245, 158, 11, 0.18)',
+                                                                                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                                                                                    color: '#fbbf24',
+                                                                                    fontSize: '10px',
+                                                                                    fontWeight: '800',
+                                                                                    cursor: 'pointer'
+                                                                                }}
+                                                                            >
+                                                                                Assign
+                                                                            </button>
+                                                                        )}
+                                                                    </div>
+                                                                </td>
+                                                                <td style={{ padding: '10px 14px', borderRight: '1px solid #334155', textAlign: 'right', fontWeight: '900', color: '#4ade80', whiteSpace: 'nowrap' }}>
                                                                     ₹{fare.toLocaleString('en-IN')}
                                                                 </td>
-                                                                <td style={{ padding: '10px 12px', textAlign: 'center', color: '#94a3b8' }}>
-                                                                    {duty.cOut || duty.checkOut || (duty.status === 'Completed' ? '✓' : '-')}
+                                                                <td style={{ padding: '10px 12px', textAlign: 'center', color: '#94a3b8', whiteSpace: 'nowrap' }}>
+                                                                    {cOutDisplay}
                                                                 </td>
                                                             </tr>
                                                         );
                                                     })}
                                                 </tbody>
                                             </table>
-                                        </div>
-                                    </div>
-                                ) : (selectedCellData.slot?.duties && selectedCellData.slot.duties.length > 0) ? (
-                                    <div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '16px', padding: '10px 14px', background: 'rgba(34, 197, 94, 0.1)', borderRadius: '10px', border: '1px solid rgba(34, 197, 94, 0.3)' }}>
-                                            <span style={{ fontSize: '13px', fontWeight: '700', color: '#e2e8f0' }}>Total Day Revenue:</span>
-                                            <span style={{ fontSize: '15px', fontWeight: '900', color: '#4ade80' }}>₹{(selectedCellData.slot.revenue || 0).toLocaleString('en-IN')}</span>
-                                        </div>
-
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                            {sortedSlotDuties.map((duty, idx) => {
-                                                const dName = duty.driver?.name || duty.customDriverName || 'Not Assigned';
-                                                const dPhone = duty.driver?.phone || duty.driver?.mobile || '';
-                                                const isFirstDuty = idx === 0;
-                                                const dutyTheme = PACKAGE_PALETTE[idx % PACKAGE_PALETTE.length];
-
-                                                return (
-                                                    <div key={duty._id || idx} style={{
-                                                        background: isFirstDuty ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.03)',
-                                                        border: isFirstDuty ? '1.5px solid #10b981' : '1px solid rgba(255, 255, 255, 0.08)',
-                                                        borderRadius: '12px',
-                                                        padding: '14px',
-                                                        position: 'relative',
-                                                        boxShadow: isFirstDuty ? '0 0 15px rgba(16, 185, 129, 0.15)' : 'none'
-                                                    }}>
-                                                        {/* Top Sequence Header: Earliest Duty on Top */}
-                                                        <div style={{
-                                                            display: 'flex',
-                                                            justifyContent: 'space-between',
-                                                            alignItems: 'center',
-                                                            marginBottom: '10px',
-                                                            padding: '6px 12px',
-                                                            borderRadius: '8px',
-                                                            background: isFirstDuty
-                                                                ? 'linear-gradient(90deg, #059669, #10b981)'
-                                                                : dutyTheme.bg,
-                                                            color: '#ffffff'
-                                                        }}>
-                                                            <span style={{ fontSize: '11px', fontWeight: '900', letterSpacing: '0.3px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                                {isFirstDuty ? '⭐ #1 FIRST DUTY (EARLIEST)' : `⚡ DUTY #${idx + 1}`}
-                                                            </span>
-                                                            <span style={{ fontSize: '12px', fontWeight: '950', background: 'rgba(0,0,0,0.35)', padding: '2px 8px', borderRadius: '5px' }}>
-                                                                ⏰ {duty.time || 'Time Not Set'}
-                                                            </span>
-                                                        </div>
-
-                                                        {/* Event Duty Badge if applicable */}
-                                                        {duty.eventId && (
-                                                            <div style={{
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: '4px',
-                                                                background: '#8b5cf6',
-                                                                color: '#ffffff',
-                                                                fontSize: '10px',
-                                                                fontWeight: '800',
-                                                                padding: '2px 8px',
-                                                                borderRadius: '4px',
-                                                                marginBottom: '8px'
-                                                            }}>
-                                                                🎉 Event Duty
-                                                            </div>
-                                                        )}
-
-                                                        {/* Assigned Driver Box */}
-                                                        <div style={{
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            gap: '8px',
-                                                            background: 'rgba(251, 191, 36, 0.12)',
-                                                            border: '1px solid rgba(251, 191, 36, 0.3)',
-                                                            padding: '8px 12px',
-                                                            borderRadius: '8px',
-                                                            marginBottom: '10px'
-                                                        }}>
-                                                            <span style={{ fontSize: '16px' }}>👨‍✈️</span>
-                                                            <div style={{ flex: 1 }}>
-                                                                <div style={{ fontSize: '10px', color: '#fde047', fontWeight: '800', textTransform: 'uppercase' }}>Assigned Driver</div>
-                                                                <div style={{ fontSize: '14px', fontWeight: '900', color: '#ffffff' }}>
-                                                                    {dName} {dPhone && <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 'normal' }}>({dPhone})</span>}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Guest & Fare */}
-                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                                                            <div>
-                                                                <div style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff' }}>
-                                                                    {duty.clientName || 'Guest'}
-                                                                </div>
-                                                                {duty.mobileNumber && (
-                                                                    <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-                                                                        📞 {duty.mobileNumber}
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                            <span style={{ fontSize: '15px', fontWeight: '900', color: '#4ade80' }}>
-                                                                ₹{(duty.revenue || duty.totalAmount || 0).toLocaleString('en-IN')}
-                                                            </span>
-                                                        </div>
-
-                                                        {/* Route & Details */}
-                                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px', color: '#cbd5e1', marginTop: '10px', padding: '8px 12px', background: 'rgba(0, 0, 0, 0.25)', borderRadius: '8px' }}>
-                                                            <div><strong>Trip Scope:</strong> <span style={{ color: '#38bdf8', fontWeight: 'bold' }}>{isOutsideDuty(duty) ? 'Outside' : 'City Local'}</span></div>
-                                                            <div><strong>Status:</strong> {duty.status || 'Active'}</div>
-                                                            {duty.hotel && <div><strong>Hotel:</strong> {duty.hotel}</div>}
-                                                            {duty.bookingId && <div><strong>Booking ID:</strong> <span style={{ color: '#fbbf24', fontWeight: 'bold' }}>{duty.bookingId}</span></div>}
-                                                            <div style={{ gridColumn: '1 / -1' }}><strong>Duty / Route:</strong> {duty.duty || duty.itinerary || 'Regular Duty'}</div>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
                                         </div>
                                     </div>
                                 ) : selectedCellData.isPast ? (
@@ -2350,7 +2358,7 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                 {(packageBookingId || selectedCellData?.slot?.duties?.some(d => d.bookingId || d.bookingRef)) && (
                                     <button
                                         type="button"
-                                        onClick={handleOpenAssignment}
+                                        onClick={() => handleOpenAssignment()}
                                         style={{
                                             padding: '8px 18px',
                                             borderRadius: '10px',
