@@ -176,7 +176,8 @@ export default function DutySlipModal({
     token,
     onClose,
     onUpdated,
-    readOnly = false
+    readOnly = false,
+    isAdmin = false
 }) {
     const { t } = useLanguage();
     const slip = duty?.dutySlip || {};
@@ -198,11 +199,20 @@ export default function DutySlipModal({
     const [signatureFile, setSignatureFile] = useState(null);
     const [signedByName, setSignedByName] = useState(slip.signedByName || duty?.clientName || '');
     const [guestRating, setGuestRating] = useState(slip.guestRating || 5);
-    const [tollAmount, setTollAmount] = useState(slip.tollAmount ? String(slip.tollAmount) : '');
-    const [parkingAmount, setParkingAmount] = useState(slip.parkingAmount ? String(slip.parkingAmount) : '');
-    const [otherCharges, setOtherCharges] = useState(slip.otherCharges ? String(slip.otherCharges) : '');
     const [cashCollected, setCashCollected] = useState(slip.cashCollected ? String(slip.cashCollected) : '');
     const [driverRemarks, setDriverRemarks] = useState(slip.driverRemarks || '');
+
+    // Admin Extra KM (Office -> Pickup & Drop -> Office) states
+    const [extraPickupKm, setExtraPickupKm] = useState(slip.extraPickupKm ? String(slip.extraPickupKm) : '');
+    const [extraReturnKm, setExtraReturnKm] = useState(slip.extraReturnKm ? String(slip.extraReturnKm) : '');
+    const [extraKmManual, setExtraKmManual] = useState(
+        slip.extraKm && !(Number(slip.extraPickupKm) > 0 || Number(slip.extraReturnKm) > 0)
+            ? String(slip.extraKm)
+            : ''
+    );
+    const [extraKmNote, setExtraKmNote] = useState(slip.extraKmNote || '');
+    const [savingExtraKm, setSavingExtraKm] = useState(false);
+    const [extraKmSavedMsg, setExtraKmSavedMsg] = useState('');
 
     const [showLiveCamera, setShowLiveCamera] = useState(false);
     const [cameraTarget, setCameraTarget] = useState('open'); // 'open' | 'close'
@@ -378,9 +388,6 @@ export default function DutySlipModal({
             fd.append('guestSignature', signatureFile);
             fd.append('signedByName', signedByName || duty.clientName || 'Guest');
             fd.append('guestRating', String(guestRating || 5));
-            fd.append('tollAmount', String(Number(tollAmount) || 0));
-            fd.append('parkingAmount', String(Number(parkingAmount) || 0));
-            fd.append('otherCharges', String(Number(otherCharges) || 0));
             fd.append('cashCollected', String(Number(cashCollected) || 0));
             fd.append('driverRemarks', driverRemarks || '');
             fd.append('latitude', String(gps.latitude));
@@ -413,6 +420,9 @@ export default function DutySlipModal({
     const handleShareWhatsApp = () => {
         const phone = (duty.mobileNumber || '').replace(/\D/g, '').slice(-10);
         const s = slip;
+        const tripKmVal = Number(s.totalKm || 0);
+        const extraKmVal = Number(s.extraKm || 0);
+        const grandTotalKm = tripKmVal + extraKmVal;
         const msg = `*Digital Duty Slip — ${company?.name || 'LogKaro'}*\n` +
             `Slip No: *${s.slipNumber || 'N/A'}*\n` +
             `Guest: *${duty.clientName || 'Guest'}*\n` +
@@ -420,15 +430,45 @@ export default function DutySlipModal({
             `Duty: ${duty.duty || duty.itinerary || 'Tour'}\n\n` +
             `Opening KM: *${s.openingKm ?? '—'} KM*\n` +
             `Closing KM: *${s.closingKm ?? '—'} KM*\n` +
-            `Total Run: *${s.totalKm ?? 0} KM*\n` +
-            (Number(s.tollAmount) > 0 ? `Toll: ₹${s.tollAmount}\n` : '') +
-            (Number(s.parkingAmount) > 0 ? `Parking: ₹${s.parkingAmount}\n` : '') +
+            `Guest Trip KM: *${tripKmVal} KM*\n` +
+            (extraKmVal > 0 ? `Extra Office KM: *+${extraKmVal} KM*\nTotal Vehicle KM: *${grandTotalKm} KM*\n` : '') +
             (Number(s.cashCollected) > 0 ? `Cash Collected: ₹${s.cashCollected}\n` : '') +
             `\nDigitally Signed & Completed ✅`;
         const waUrl = phone
             ? `https://wa.me/91${phone}?text=${encodeURIComponent(msg)}`
             : `https://wa.me/?text=${encodeURIComponent(msg)}`;
         window.open(waUrl, '_blank', 'noreferrer');
+    };
+
+    const computedSplitExtra = (Math.max(0, Number(extraPickupKm) || 0)) + (Math.max(0, Number(extraReturnKm) || 0));
+    const effectiveExtraKm = computedSplitExtra > 0 ? computedSplitExtra : Math.max(0, Number(extraKmManual) || 0);
+    const guestTripKm = Number(slip.totalKm || 0);
+    const liveGrandTotalKm = guestTripKm + effectiveExtraKm;
+
+    const handleSaveExtraKm = async (e) => {
+        e.preventDefault();
+        setErrorMsg('');
+        setExtraKmSavedMsg('');
+        try {
+            setSavingExtraKm(true);
+            const config = token ? { headers: { Authorization: `Bearer ${token}` } } : {};
+            const { data } = await axios.put(
+                `/api/drs/${duty._id}/duty-slip-extra-km`,
+                {
+                    extraPickupKm: Math.max(0, Number(extraPickupKm) || 0),
+                    extraReturnKm: Math.max(0, Number(extraReturnKm) || 0),
+                    extraKm: effectiveExtraKm,
+                    extraKmNote
+                },
+                config
+            );
+            setExtraKmSavedMsg('Extra Office KM saved!');
+            onUpdated && onUpdated(data.dutySlip);
+        } catch (err) {
+            setErrorMsg(err.response?.data?.message || 'Failed to save Extra Office KM.');
+        } finally {
+            setSavingExtraKm(false);
+        }
     };
 
     const formatTimeOnly = (val) => {
@@ -895,7 +935,7 @@ export default function DutySlipModal({
                                 )}
                             </div>
 
-                            {/* Smart Extras Grid (Toll / Parking / Cash / Other) */}
+                            {/* Cash Collected & Remarks */}
                             <div style={{
                                 padding: '12px',
                                 borderRadius: '12px',
@@ -906,25 +946,11 @@ export default function DutySlipModal({
                                 gap: '10px'
                             }}>
                                 <div style={{ fontSize: '11px', fontWeight: '800', color: '#94a3b8', textTransform: 'uppercase' }}>
-                                    3. Trip Expenses & Cash Collected (Optional)
+                                    3. Cash Collected & Remarks (Optional)
                                 </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
-                                    <div>
-                                        <label style={{ fontSize: '10.5px', color: '#cbd5e1', display: 'block', marginBottom: '3px' }}>Toll (₹)</label>
-                                        <input type="number" min="0" placeholder="0" value={tollAmount} onChange={e => setTollAmount(e.target.value)} style={{ ...inputStyle, padding: '8px 10px', fontSize: '13px' }} />
-                                    </div>
-                                    <div>
-                                        <label style={{ fontSize: '10.5px', color: '#cbd5e1', display: 'block', marginBottom: '3px' }}>Parking (₹)</label>
-                                        <input type="number" min="0" placeholder="0" value={parkingAmount} onChange={e => setParkingAmount(e.target.value)} style={{ ...inputStyle, padding: '8px 10px', fontSize: '13px' }} />
-                                    </div>
-                                    <div>
-                                        <label style={{ fontSize: '10.5px', color: '#cbd5e1', display: 'block', marginBottom: '3px' }}>Other Charges (₹)</label>
-                                        <input type="number" min="0" placeholder="0" value={otherCharges} onChange={e => setOtherCharges(e.target.value)} style={{ ...inputStyle, padding: '8px 10px', fontSize: '13px' }} />
-                                    </div>
-                                    <div>
-                                        <label style={{ fontSize: '10.5px', color: '#86efac', display: 'block', marginBottom: '3px' }}>Cash From Guest (₹)</label>
-                                        <input type="number" min="0" placeholder="0" value={cashCollected} onChange={e => setCashCollected(e.target.value)} style={{ ...inputStyle, padding: '8px 10px', fontSize: '13px', borderColor: 'rgba(74,222,128,0.35)' }} />
-                                    </div>
+                                <div>
+                                    <label style={{ fontSize: '10.5px', color: '#86efac', display: 'block', marginBottom: '3px' }}>Cash From Guest (₹)</label>
+                                    <input type="number" min="0" placeholder="0" value={cashCollected} onChange={e => setCashCollected(e.target.value)} style={{ ...inputStyle, padding: '8px 10px', fontSize: '13px', borderColor: 'rgba(74,222,128,0.35)' }} />
                                 </div>
                                 <input
                                     type="text"
@@ -1029,6 +1055,126 @@ export default function DutySlipModal({
                                 </div>
                             </div>
 
+                            {/* Extra Office KM Breakdown + Admin Editor (Office -> Pickup & Drop -> Office) */}
+                            {(isAdmin || Number(slip.extraKm) > 0) && (
+                                <div style={{
+                                    padding: '12px',
+                                    borderRadius: '12px',
+                                    background: 'rgba(245, 158, 11, 0.08)',
+                                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '10px'
+                                }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                                        <span style={{ fontSize: '11.5px', fontWeight: '900', color: '#fbbf24', textTransform: 'uppercase' }}>
+                                            🏢 Extra Office / Garage KM (Office → Pickup & Drop → Office)
+                                        </span>
+                                        <span style={{
+                                            fontSize: '12px',
+                                            fontWeight: '950',
+                                            color: '#4ade80',
+                                            background: 'rgba(16, 185, 129, 0.16)',
+                                            border: '1px solid rgba(16, 185, 129, 0.4)',
+                                            padding: '3px 9px',
+                                            borderRadius: '7px'
+                                        }}>
+                                            Grand Total: {(isAdmin ? liveGrandTotalKm : (Number(slip.totalWithExtraKm) || (Number(slip.totalKm || 0) + Number(slip.extraKm || 0)))).toLocaleString('en-IN')} KM
+                                        </span>
+                                    </div>
+
+                                    {isAdmin ? (
+                                        <form onSubmit={handleSaveExtraKm} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                                                <div>
+                                                    <label style={{ fontSize: '10px', color: '#cbd5e1', display: 'block', marginBottom: '3px' }}>Office → Pickup (KM)</label>
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        step="0.1"
+                                                        placeholder="0"
+                                                        value={extraPickupKm}
+                                                        onChange={(e) => setExtraPickupKm(e.target.value)}
+                                                        style={{ ...inputStyle, padding: '7px 9px', fontSize: '13px' }}
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label style={{ fontSize: '10px', color: '#cbd5e1', display: 'block', marginBottom: '3px' }}>Drop → Office (KM)</label>
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        step="0.1"
+                                                        placeholder="0"
+                                                        value={extraReturnKm}
+                                                        onChange={(e) => setExtraReturnKm(e.target.value)}
+                                                        style={{ ...inputStyle, padding: '7px 9px', fontSize: '13px' }}
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label style={{ fontSize: '10px', color: '#fbbf24', display: 'block', marginBottom: '3px' }}>Total Extra (KM)</label>
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        step="0.1"
+                                                        placeholder="0"
+                                                        disabled={computedSplitExtra > 0}
+                                                        value={computedSplitExtra > 0 ? String(computedSplitExtra) : extraKmManual}
+                                                        onChange={(e) => setExtraKmManual(e.target.value)}
+                                                        style={{
+                                                            ...inputStyle,
+                                                            padding: '7px 9px',
+                                                            fontSize: '13px',
+                                                            color: '#fbbf24',
+                                                            opacity: computedSplitExtra > 0 ? 0.8 : 1
+                                                        }}
+                                                        title={computedSplitExtra > 0 ? 'Auto-summed from Office -> Pickup + Drop -> Office' : 'Enter combined extra KM'}
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                                <input
+                                                    type="text"
+                                                    placeholder="Extra KM Remark (e.g. Office to Udaipur Airport pickup & back)"
+                                                    value={extraKmNote}
+                                                    onChange={(e) => setExtraKmNote(e.target.value)}
+                                                    style={{ ...inputStyle, flex: 1, padding: '7px 10px', fontSize: '12px', fontWeight: '600' }}
+                                                />
+                                                <button
+                                                    type="submit"
+                                                    disabled={savingExtraKm}
+                                                    style={{
+                                                        padding: '8px 14px',
+                                                        borderRadius: '9px',
+                                                        border: 'none',
+                                                        background: savingExtraKm ? '#475569' : 'linear-gradient(135deg, #f59e0b, #d97706)',
+                                                        color: '#000',
+                                                        fontWeight: '900',
+                                                        fontSize: '12px',
+                                                        cursor: savingExtraKm ? 'not-allowed' : 'pointer',
+                                                        whiteSpace: 'nowrap'
+                                                    }}
+                                                >
+                                                    {savingExtraKm ? 'Saving...' : 'Save Extra KM'}
+                                                </button>
+                                            </div>
+                                            {extraKmSavedMsg && (
+                                                <div style={{ fontSize: '11px', fontWeight: '800', color: '#4ade80' }}>
+                                                    ✅ {extraKmSavedMsg} ({guestTripKm} Trip KM + {effectiveExtraKm} Extra KM = {liveGrandTotalKm} Total KM)
+                                                </div>
+                                            )}
+                                        </form>
+                                    ) : (
+                                        <div style={{ fontSize: '12px', color: '#e2e8f0', display: 'flex', gap: '12px', flexWrap: 'wrap', fontWeight: '700' }}>
+                                            {Number(slip.extraPickupKm) > 0 && <span>Office → Pickup: <strong style={{ color: '#fbbf24' }}>{slip.extraPickupKm} KM</strong></span>}
+                                            {Number(slip.extraReturnKm) > 0 && <span>Drop → Office: <strong style={{ color: '#fbbf24' }}>{slip.extraReturnKm} KM</strong></span>}
+                                            <span>Total Extra: <strong style={{ color: '#fbbf24' }}>+{slip.extraKm} KM</strong></span>
+                                            {slip.extraKmNote && <span style={{ color: '#94a3b8' }}>({slip.extraKmNote})</span>}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             {/* Odometer Proofs + Guest Signature */}
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px' }}>
                                 <div style={{ padding: '8px', borderRadius: '12px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
@@ -1082,15 +1228,14 @@ export default function DutySlipModal({
                                 </div>
                             )}
 
-                            {/* Extras & GPS Summary */}
-                            {(Number(slip.tollAmount) > 0 || Number(slip.parkingAmount) > 0 || Number(slip.otherCharges) > 0 || Number(slip.cashCollected) > 0 || slip.driverRemarks || slip.openLocation?.address || slip.closeLocation?.address) && (
+                            {/* Cash, Remarks & GPS Summary */}
+                            {(Number(slip.cashCollected) > 0 || slip.driverRemarks || slip.openLocation?.address || slip.closeLocation?.address) && (
                                 <div style={{ padding: '10px 12px', borderRadius: '12px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                    <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontWeight: '700' }}>
-                                        {Number(slip.tollAmount) > 0 && <span>Toll: <strong style={{ color: '#fbbf24' }}>₹{slip.tollAmount}</strong></span>}
-                                        {Number(slip.parkingAmount) > 0 && <span>Parking: <strong style={{ color: '#fbbf24' }}>₹{slip.parkingAmount}</strong></span>}
-                                        {Number(slip.otherCharges) > 0 && <span>Other: <strong style={{ color: '#fbbf24' }}>₹{slip.otherCharges}</strong></span>}
-                                        {Number(slip.cashCollected) > 0 && <span>Cash Collected: <strong style={{ color: '#4ade80' }}>₹{slip.cashCollected}</strong></span>}
-                                    </div>
+                                    {Number(slip.cashCollected) > 0 && (
+                                        <div style={{ fontWeight: '700' }}>
+                                            Cash Collected: <strong style={{ color: '#4ade80' }}>₹{slip.cashCollected}</strong>
+                                        </div>
+                                    )}
                                     {slip.driverRemarks && (
                                         <div style={{ color: '#cbd5e1' }}>📝 Note: {slip.driverRemarks}</div>
                                     )}

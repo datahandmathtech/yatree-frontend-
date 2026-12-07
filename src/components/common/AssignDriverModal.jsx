@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Car, CheckCircle, Plus, Trash2, Copy, Save, Search, Moon, RotateCcw, Check, AlertTriangle } from 'lucide-react';
+import { X, Car, CheckCircle, Plus, Trash2, Copy, Save, Search, Moon, RotateCcw, Check, AlertTriangle, Eye } from 'lucide-react';
 import axios from '../../api/axios';
 import { toISTDateString } from '../../utils/istUtils';
+import DutySlipModal from './DutySlipModal';
 
 const inputStyle = {
     background: '#070d18',
@@ -476,6 +477,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
     const [selectedIndices, setSelectedIndices] = useState([]);
     const [lastEditedRowIdx, setLastEditedRowIdx] = useState(null);
     const [bulkAmountInput, setBulkAmountInput] = useState('');
+    const [viewingDutySlip, setViewingDutySlip] = useState(null);
 
     useEffect(() => {
         if (isOpen && booking) {
@@ -821,6 +823,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     amount: amtVal,
                     km: itinItem.km || itinForThisDate[0]?.km || 0,
                     isAdditionalCar: cIdx > 0,
+                    drsDutyObj: drsItem || null,
                     stayType: (drsItem?.stayType || itinItem?.stayType || itinForThisDate[0]?.stayType) ? (drsItem?.stayType || itinItem?.stayType || itinForThisDate[0]?.stayType) : (String(dutyVal || '').toLowerCase().includes('local') || String(dutyVal || '').toLowerCase().includes('city') || String(dutyVal || '').toLowerCase().includes('airport') || finalDates.length === 1 ? 'Local' : 'Same Day Return')
                 });
             }
@@ -1376,8 +1379,10 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 const isOutside = isMarkedOutside || (!isCompany && hasCustomPlate);
                 const hasDriver = Boolean(d.driverName?.trim() || (d.driverId && d.driverId !== 'custom'));
 
+                const { drsDutyObj: _unusedDrsObj, ...cleanDay } = d;
+
                 return {
-                    ...d,
+                    ...cleanDay,
                     dayNo: dateDayNo,
                     duty: (d.duty || '').trim() || 'Local Sightseeing / Tour',
                     description: (d.duty || '').trim() || 'Local Sightseeing / Tour',
@@ -2181,6 +2186,52 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
 
                                     {/* Action */}
                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '4px', minHeight: '36px', flexWrap: 'wrap' }}>
+                                        {(() => {
+                                            const dayDateKey = day.date ? String(day.date).slice(0, 10) : '';
+                                            const bkgIdTarget = String(booking?._id || '');
+                                            const bkgCodeTarget = String(booking?.bookingCode || booking?.bookingId || booking?.rawBookingId || '');
+                                            const matchedRowDrs = (companyDrsDuties || []).find(dr => {
+                                                if (day.drsDutyObj?._id && String(dr._id) === String(day.drsDutyObj._id)) return true;
+                                                const drBkgRef = String(dr.bookingRef?._id || dr.bookingRef || '');
+                                                const sameBooking = (bkgIdTarget && drBkgRef === bkgIdTarget) || (bkgCodeTarget && dr.bookingId === bkgCodeTarget);
+                                                if (!sameBooking) return false;
+                                                const drDate = dr.date ? toISTDateString(dr.date) : '';
+                                                if (dayDateKey && drDate && drDate !== dayDateKey) return false;
+                                                const sameDriver = day.driverName && (dr.driver?.name === day.driverName || dr.customDriverName === day.driverName);
+                                                const sameCar = day.vehicleNumber && (dr.vehicle?.carNumber === day.vehicleNumber || dr.customCarNumber === day.vehicleNumber);
+                                                return Boolean(sameDriver || sameCar || Number(dr.dayNo) === Number(day.dayNo));
+                                            }) || day.drsDutyObj;
+                                            const slipSt = matchedRowDrs?.dutySlip?.status;
+                                            if (!matchedRowDrs || (slipSt !== 'Opened' && slipSt !== 'Closed')) return null;
+                                            const displayKm = matchedRowDrs.dutySlip?.totalWithExtraKm ?? matchedRowDrs.dutySlip?.totalKm ?? 0;
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setViewingDutySlip(matchedRowDrs)}
+                                                    style={{
+                                                        padding: '5px 7px',
+                                                        background: slipSt === 'Closed' ? 'rgba(16, 185, 129, 0.22)' : 'rgba(245, 158, 11, 0.22)',
+                                                        color: slipSt === 'Closed' ? '#34d399' : '#fbbf24',
+                                                        border: `1px solid ${slipSt === 'Closed' ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
+                                                        borderRadius: '6px',
+                                                        fontSize: '10.5px',
+                                                        fontWeight: '900',
+                                                        cursor: 'pointer',
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: '3px',
+                                                        whiteSpace: 'nowrap'
+                                                    }}
+                                                    title={slipSt === 'Closed'
+                                                        ? `View Signed Duty Slip (${displayKm} KM) & Add Extra Office KM`
+                                                        : 'View Live Opened Duty Slip'}
+                                                >
+                                                    <Eye size={12} />
+                                                    {slipSt === 'Closed' ? `${displayKm}km` : 'Live'}
+                                                </button>
+                                            );
+                                        })()}
+
                                         <button
                                             type="button"
                                             onClick={() => handleAddCarForDate(idx)}
@@ -2422,6 +2473,28 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     <option key={vIdx} value={vName} />
                 ))}
             </datalist>
+
+            {viewingDutySlip && (
+                <DutySlipModal
+                    duty={viewingDutySlip}
+                    company={{
+                        _id: companyId || booking?.company?._id || booking?.company,
+                        name: booking?.company?.name
+                    }}
+                    readOnly={true}
+                    isAdmin={true}
+                    onClose={() => setViewingDutySlip(null)}
+                    onUpdated={(updatedSlip) => {
+                        setViewingDutySlip((prev) => (prev ? { ...prev, dutySlip: updatedSlip } : null));
+                        setCompanyDrsDuties((prev) => prev.map((d) => (d._id === viewingDutySlip._id ? { ...d, dutySlip: updatedSlip } : d)));
+                        setAssignItinerary((prev) => prev.map((row) => (
+                            row.drsDutyObj?._id === viewingDutySlip._id
+                                ? { ...row, drsDutyObj: { ...row.drsDutyObj, dutySlip: updatedSlip } }
+                                : row
+                        )));
+                    }}
+                />
+            )}
         </div>
     );
 }

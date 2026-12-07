@@ -3,7 +3,7 @@ import axios from '../../api/axios';
 import { 
     Calendar, Plus, Phone, MessageSquare, Edit3, Trash2, 
     CheckCircle2, Clock, Car, User, Search, Download, 
-    ExternalLink, RefreshCw, Sparkles, Filter, ChevronRight, ChevronLeft, Check, CalendarRange, FileText
+    ExternalLink, RefreshCw, Sparkles, Filter, ChevronRight, ChevronLeft, Check, CalendarRange, FileText, Eye
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import PremiumDateInput from './PremiumDateInput';
@@ -1358,14 +1358,47 @@ export default function LiveDRSExcelView({
                                                         {duty.hotel || '—'}
                                                     </td>
 
-                                                    {/* Guest Name */}
+                                                    {/* Guest Name + Duty Slip Eye */}
                                                     <td style={{
                                                         padding: '10px 12px',
                                                         color: 'white',
                                                         fontWeight: '800',
                                                         borderRight: '1px solid rgba(255,255,255,0.06)'
                                                     }}>
-                                                        {duty.clientName}
+                                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                                                            <span>{duty.clientName}</span>
+                                                            {(duty.dutySlip?.status === 'Opened' || duty.dutySlip?.status === 'Closed') && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setViewingDutySlip(duty);
+                                                                    }}
+                                                                    title={duty.dutySlip?.status === 'Closed'
+                                                                        ? `Duty Slip Completed (${duty.dutySlip?.totalKm || 0} KM${Number(duty.dutySlip?.extraKm) > 0 ? ` + ${duty.dutySlip.extraKm} Extra KM` : ''}) — Click to View Photos, Sign & Add Extra KM`
+                                                                        : `Duty Slip Opened (Open KM: ${duty.dutySlip?.openingKm ?? '—'}) — Click to View Live`}
+                                                                    style={{
+                                                                        padding: '3px 7px',
+                                                                        background: duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.22)' : 'rgba(245, 158, 11, 0.22)',
+                                                                        border: `1px solid ${duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.55)' : 'rgba(245, 158, 11, 0.55)'}`,
+                                                                        borderRadius: '6px',
+                                                                        color: duty.dutySlip?.status === 'Closed' ? '#34d399' : '#fbbf24',
+                                                                        cursor: 'pointer',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        gap: '4px',
+                                                                        fontSize: '10px',
+                                                                        fontWeight: '900',
+                                                                        flexShrink: 0
+                                                                    }}
+                                                                >
+                                                                    <Eye size={13} />
+                                                                    {duty.dutySlip?.status === 'Closed'
+                                                                        ? `${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0}km`
+                                                                        : 'Live'}
+                                                                </button>
+                                                            )}
+                                                        </div>
                                                     </td>
 
                                                     {/* Guest Mobile */}
@@ -1583,7 +1616,7 @@ export default function LiveDRSExcelView({
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => setViewingDutySlip(duty)}
-                                                                    title={duty.dutySlip?.status === 'Closed' ? 'View Signed Digital Duty Slip & Photos' : 'View Live Opened Duty Slip'}
+                                                                    title={duty.dutySlip?.status === 'Closed' ? 'View Signed Digital Duty Slip, Photos & Add Extra Office KM' : 'View Live Opened Duty Slip'}
                                                                     style={{
                                                                         padding: '4px 7px',
                                                                         background: duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
@@ -1593,12 +1626,12 @@ export default function LiveDRSExcelView({
                                                                         cursor: 'pointer',
                                                                         display: 'inline-flex',
                                                                         alignItems: 'center',
-                                                                        gap: '3px',
+                                                                        gap: '4px',
                                                                         fontSize: '10.5px',
                                                                         fontWeight: '900'
                                                                     }}
                                                                 >
-                                                                    <FileText size={12} />
+                                                                    <Eye size={13} />
                                                                     {duty.dutySlip?.status === 'Closed' ? 'Slip' : 'Live'}
                                                                 </button>
                                                             )}
@@ -1650,7 +1683,12 @@ export default function LiveDRSExcelView({
                     duty={viewingDutySlip}
                     company={selectedCompany}
                     readOnly={true}
+                    isAdmin={true}
                     onClose={() => setViewingDutySlip(null)}
+                    onUpdated={(updatedSlip) => {
+                        setViewingDutySlip((prev) => (prev ? { ...prev, dutySlip: updatedSlip } : null));
+                        if (onRefresh) onRefresh();
+                    }}
                 />
             )}
         </div>

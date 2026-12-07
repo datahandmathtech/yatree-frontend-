@@ -2,11 +2,12 @@ import React, { useState, useEffect, useMemo } from 'react';
 import axios from '../../api/axios';
 import {
     Calendar as CalendarIcon, ChevronLeft, ChevronRight, Download, RefreshCw,
-    Car, CheckCircle2, AlertCircle, Info, ExternalLink, X, Plus, Filter, Search, User, Package
+    Car, CheckCircle2, AlertCircle, Info, ExternalLink, X, Plus, Filter, Search, User, Package, Eye
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { todayIST, toISTDateString } from '../../utils/istUtils';
 import AssignDriverModal from './AssignDriverModal';
+import DutySlipModal from './DutySlipModal';
 
 const MASTER_FLEET_ORDER = [
     { model: 'Ciaz', number: '0160', displayName: 'Ciaz 0160', fullReg: 'RJ-27-TB-0160' },
@@ -136,6 +137,7 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
     const [selectedCellData, setSelectedCellData] = useState(null);
     const [assigningBooking, setAssigningBooking] = useState(null);
     const [showAssignDriverModal, setShowAssignDriverModal] = useState(false);
+    const [viewingDutySlip, setViewingDutySlip] = useState(null);
 
     const handleOpenAssignment = async (targetDuty = null) => {
         let bkg = null;
@@ -2084,6 +2086,32 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                             <div><strong>Car:</strong> {duty.customCarNumber || duty.vehicle?.carNumber || duty.carType || 'Market Car'}</div>
                                                             <div><strong>Driver:</strong> <span style={{ color: '#fbbf24', fontWeight: 'bold' }}>{duty.customDriverName || duty.driver?.name || 'Outside Driver'}</span></div>
                                                             <div style={{ gridColumn: '1 / -1' }}><strong>Duty / Route:</strong> {duty.duty || duty.itinerary || 'Local / Outstation'}</div>
+                                                            {(duty.dutySlip?.status === 'Opened' || duty.dutySlip?.status === 'Closed') && (
+                                                                <div style={{ gridColumn: '1 / -1', marginTop: '4px', display: 'flex', justifyContent: 'flex-end' }}>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setViewingDutySlip(duty)}
+                                                                        style={{
+                                                                            padding: '4px 10px',
+                                                                            borderRadius: '6px',
+                                                                            background: duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                                                                            border: `1px solid ${duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
+                                                                            color: duty.dutySlip?.status === 'Closed' ? '#34d399' : '#fbbf24',
+                                                                            fontSize: '11px',
+                                                                            fontWeight: '900',
+                                                                            cursor: 'pointer',
+                                                                            display: 'inline-flex',
+                                                                            alignItems: 'center',
+                                                                            gap: '5px'
+                                                                        }}
+                                                                    >
+                                                                        <Eye size={13} />
+                                                                        {duty.dutySlip?.status === 'Closed'
+                                                                            ? `View Duty Slip (${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0} KM)`
+                                                                            : 'View Live Slip'}
+                                                                    </button>
+                                                                </div>
+                                                            )}
                                                         </div>
                                                     </div>
                                                 );
@@ -2267,25 +2295,54 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                                                 </span>
                                                                             )}
                                                                         </span>
-                                                                        {!isPackageView && modalTableDuties.length > 1 && (duty.bookingId || duty.bookingRef) && (
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => handleOpenAssignment(duty)}
-                                                                                title="Assign Driver & Vehicle for this duty"
-                                                                                style={{
-                                                                                    padding: '2px 6px',
-                                                                                    borderRadius: '5px',
-                                                                                    background: 'rgba(245, 158, 11, 0.18)',
-                                                                                    border: '1px solid rgba(245, 158, 11, 0.4)',
-                                                                                    color: '#fbbf24',
-                                                                                    fontSize: '10px',
-                                                                                    fontWeight: '800',
-                                                                                    cursor: 'pointer'
-                                                                                }}
-                                                                            >
-                                                                                Assign
-                                                                            </button>
-                                                                        )}
+                                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                                                            {(duty.dutySlip?.status === 'Opened' || duty.dutySlip?.status === 'Closed') && (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => setViewingDutySlip(duty)}
+                                                                                    title={duty.dutySlip?.status === 'Closed'
+                                                                                        ? `View Signed Duty Slip (${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0} KM) & Add Extra Office KM`
+                                                                                        : 'View Live Opened Duty Slip'}
+                                                                                    style={{
+                                                                                        padding: '2px 7px',
+                                                                                        borderRadius: '5px',
+                                                                                        background: duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                                                                                        border: `1px solid ${duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
+                                                                                        color: duty.dutySlip?.status === 'Closed' ? '#34d399' : '#fbbf24',
+                                                                                        fontSize: '10px',
+                                                                                        fontWeight: '900',
+                                                                                        cursor: 'pointer',
+                                                                                        display: 'inline-flex',
+                                                                                        alignItems: 'center',
+                                                                                        gap: '3px'
+                                                                                    }}
+                                                                                >
+                                                                                    <Eye size={12} />
+                                                                                    {duty.dutySlip?.status === 'Closed'
+                                                                                        ? `${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0}km`
+                                                                                        : 'Live'}
+                                                                                </button>
+                                                                            )}
+                                                                            {!isPackageView && modalTableDuties.length > 1 && (duty.bookingId || duty.bookingRef) && (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => handleOpenAssignment(duty)}
+                                                                                    title="Assign Driver & Vehicle for this duty"
+                                                                                    style={{
+                                                                                        padding: '2px 6px',
+                                                                                        borderRadius: '5px',
+                                                                                        background: 'rgba(245, 158, 11, 0.18)',
+                                                                                        border: '1px solid rgba(245, 158, 11, 0.4)',
+                                                                                        color: '#fbbf24',
+                                                                                        fontSize: '10px',
+                                                                                        fontWeight: '800',
+                                                                                        cursor: 'pointer'
+                                                                                    }}
+                                                                                >
+                                                                                    Assign
+                                                                                </button>
+                                                                            )}
+                                                                        </div>
                                                                     </div>
                                                                 </td>
                                                                 <td style={{ padding: '10px 14px', borderRight: '1px solid #334155', textAlign: 'right', fontWeight: '900', color: '#4ade80', whiteSpace: 'nowrap' }}>
@@ -2353,6 +2410,43 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                 >
                                     Close
                                 </button>
+
+                                {/* View Duty Slip Button (when any duty in this view has an Opened/Closed slip) */}
+                                {(() => {
+                                    const candidateDuties = modalTableDuties.length > 0
+                                        ? modalTableDuties
+                                        : (sortedOsDuties.length > 0 ? sortedOsDuties : (selectedCellData?.slot?.duties || []));
+                                    const slipDuties = candidateDuties.filter(d => d?.dutySlip?.status === 'Opened' || d?.dutySlip?.status === 'Closed');
+                                    if (slipDuties.length === 0) return null;
+                                    const targetSlipDuty = slipDuties.find(d => d.date && toISTDateString(d.date) === selectedCellData?.dateStr) || slipDuties[0];
+                                    const isClosedSlip = targetSlipDuty?.dutySlip?.status === 'Closed';
+                                    return (
+                                        <button
+                                            type="button"
+                                            onClick={() => setViewingDutySlip(targetSlipDuty)}
+                                            style={{
+                                                padding: '8px 16px',
+                                                borderRadius: '10px',
+                                                background: isClosedSlip ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                                                border: `1px solid ${isClosedSlip ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
+                                                color: isClosedSlip ? '#34d399' : '#fbbf24',
+                                                fontWeight: '900',
+                                                cursor: 'pointer',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '6px'
+                                            }}
+                                            title="View Duty Slip Photos, Guest Signature & Add Extra Office KM"
+                                        >
+                                            <Eye size={15} />
+                                            <span>
+                                                {isClosedSlip
+                                                    ? `View Duty Slip (${targetSlipDuty.dutySlip?.totalWithExtraKm ?? targetSlipDuty.dutySlip?.totalKm ?? 0} KM)`
+                                                    : 'View Live Slip'}
+                                            </span>
+                                        </button>
+                                    );
+                                })()}
 
                                 {/* Assignment Button - edit vehicle and driver directly */}
                                 {(packageBookingId || selectedCellData?.slot?.duties?.some(d => d.bookingId || d.bookingRef)) && (
@@ -2429,6 +2523,34 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                     />
                 )}
             </AnimatePresence>
+
+            {/* VIEW DIGITAL DUTY SLIP & EXTRA OFFICE KM MODAL */}
+            {viewingDutySlip && (
+                <DutySlipModal
+                    duty={viewingDutySlip}
+                    company={selectedCompany}
+                    readOnly={true}
+                    isAdmin={true}
+                    onClose={() => setViewingDutySlip(null)}
+                    onUpdated={(updatedSlip) => {
+                        setViewingDutySlip((prev) => (prev ? { ...prev, dutySlip: updatedSlip } : null));
+                        setDuties((prev) => prev.map((d) => (d._id === viewingDutySlip._id ? { ...d, dutySlip: updatedSlip } : d)));
+                        setSelectedCellData((prev) => {
+                            if (!prev || !prev.slot) return prev;
+                            const mapArr = (arr) => (arr || []).map((d) => (d._id === viewingDutySlip._id ? { ...d, dutySlip: updatedSlip } : d));
+                            return {
+                                ...prev,
+                                slot: {
+                                    ...prev.slot,
+                                    duties: mapArr(prev.slot.duties),
+                                    osDuties: mapArr(prev.slot.osDuties)
+                                }
+                            };
+                        });
+                        fetchMonthData();
+                    }}
+                />
+            )}
         </div>
     );
 }

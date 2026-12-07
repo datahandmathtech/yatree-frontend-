@@ -245,11 +245,8 @@ const DriverPortal = () => {
     const [ridesYear, setRidesYear] = useState(new Date(Date.now() + 5.5 * 60 * 60 * 1000).getUTCFullYear());
     const [selectedDutyModal, setSelectedDutyModal] = useState(null);
 
-    // Digital Duty Slip states
+    // Digital Duty Slip state
     const [activeDutySlip, setActiveDutySlip] = useState(null);
-    const [dutySlipsList, setDutySlipsList] = useState([]);
-    const [dutySlipsLoading, setDutySlipsLoading] = useState(false);
-    const [slipStatusFilter, setSlipStatusFilter] = useState('all');
 
     // Active Company & Dynamic Multi-Tenant Settings (ALWAYS up-to-date with dashboardData)
     const activeCompany = dashboardData?.driver?.company || user?.company;
@@ -353,37 +350,16 @@ const DriverPortal = () => {
             fetchLedger(ledgerMonth, ledgerYear);
         } else if (activeTab === 'rides') {
             fetchUpcomingRides(ridesMonth, ridesYear);
-        } else if (activeTab === 'dutyslip') {
-            fetchDutySlips(ridesMonth, ridesYear);
         }
     }, [activeTab, ledgerMonth, ledgerYear, ridesMonth, ridesYear]);
-
-    const fetchDutySlips = async (m = ridesMonth, y = ridesYear) => {
-        setDutySlipsLoading(true);
-        try {
-            const monthParam = `${y}-${String(m).padStart(2, '0')}`;
-            const { data } = await axios.get(`/api/driver/duty-slips?month=${monthParam}`, {
-                headers: { Authorization: `Bearer ${user.token}` }
-            });
-            if (data && Array.isArray(data.dutySlips)) {
-                setDutySlipsList(data.dutySlips);
-            }
-        } catch (err) {
-            console.error('Error fetching duty slips', err);
-        } finally {
-            setDutySlipsLoading(false);
-        }
-    };
 
     const handleDutySlipUpdated = (updatedSlip) => {
         if (activeDutySlip) {
             const updatedDuty = { ...activeDutySlip, dutySlip: updatedSlip };
             setActiveDutySlip(updatedDuty);
             setUpcomingRides(prev => prev.map(r => r._id === activeDutySlip._id ? { ...r, dutySlip: updatedSlip, status: updatedSlip.status === 'Closed' ? 'Completed' : 'Ongoing' } : r));
-            setDutySlipsList(prev => prev.map(r => r._id === activeDutySlip._id ? { ...r, dutySlip: updatedSlip, status: updatedSlip.status === 'Closed' ? 'Completed' : 'Ongoing' } : r));
         }
         fetchDashboard();
-        if (activeTab === 'dutyslip') fetchDutySlips(ridesMonth, ridesYear);
         if (activeTab === 'rides') fetchUpcomingRides(ridesMonth, ridesYear);
     };
 
@@ -1639,40 +1615,6 @@ const DriverPortal = () => {
                                 <span>{t('ledger')}</span>
                             </button>
                         )}
-
-                        <button
-                            onClick={() => {
-                                setActiveTab('dutyslip');
-                                fetchDutySlips(ridesMonth, ridesYear);
-                            }}
-                            className={`driver-nav-tab-btn ${activeTab === 'dutyslip' ? 'active' : ''}`}
-                            style={{
-                                background: activeTab === 'dutyslip' ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'transparent',
-                                color: activeTab === 'dutyslip' ? 'white' : 'rgba(255,255,255,0.6)',
-                                boxShadow: activeTab === 'dutyslip' ? '0 4px 12px rgba(16,185,129,0.3)' : 'none'
-                            }}
-                        >
-                            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                <FileText size={18} />
-                                {upcomingRides.some(r => (r.isToday || r.dutySlip?.status === 'Opened') && r.dutySlip?.status !== 'Closed') && (
-                                    <span style={{
-                                        position: 'absolute',
-                                        top: '-5px',
-                                        right: '-9px',
-                                        background: upcomingRides.some(r => r.dutySlip?.status === 'Opened') ? '#10b981' : '#f59e0b',
-                                        color: '#000',
-                                        borderRadius: '10px',
-                                        padding: '0 4px',
-                                        fontSize: '9px',
-                                        fontWeight: '900',
-                                        lineHeight: '14px'
-                                    }}>
-                                        {upcomingRides.filter(r => (r.isToday || r.dutySlip?.status === 'Opened') && r.dutySlip?.status !== 'Closed').length}
-                                    </span>
-                                )}
-                            </div>
-                            <span>{t('dutySlips') || 'Duty Slip'}</span>
-                        </button>
                     </div>
 
                     {activeTab === 'home' && (
@@ -3300,6 +3242,46 @@ const DriverPortal = () => {
                                                                 <span style={{ fontSize: '10px', color: '#94a3b8', fontWeight: '700' }}>
                                                                     {row.weekday}
                                                                 </span>
+                                                                {duty && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            setActiveDutySlip(duty);
+                                                                        }}
+                                                                        title={duty.dutySlip?.status === 'Opened'
+                                                                            ? 'Close Ride & Guest Signature'
+                                                                            : (duty.dutySlip?.status === 'Closed' ? 'View Duty Slip & PDF' : 'Open Duty Slip (Start KM + Photo)')}
+                                                                        style={{
+                                                                            marginTop: '4px',
+                                                                            padding: '3px 6px',
+                                                                            borderRadius: '6px',
+                                                                            border: `1px solid ${duty.dutySlip?.status === 'Closed'
+                                                                                ? 'rgba(16, 185, 129, 0.5)'
+                                                                                : (duty.dutySlip?.status === 'Opened' ? 'rgba(245, 158, 11, 0.65)' : 'rgba(139, 92, 246, 0.55)')}`,
+                                                                            background: duty.dutySlip?.status === 'Closed'
+                                                                                ? 'rgba(16, 185, 129, 0.22)'
+                                                                                : (duty.dutySlip?.status === 'Opened' ? 'linear-gradient(135deg, #f59e0b, #d97706)' : 'rgba(139, 92, 246, 0.22)'),
+                                                                            color: duty.dutySlip?.status === 'Opened'
+                                                                                ? '#000000'
+                                                                                : (duty.dutySlip?.status === 'Closed' ? '#34d399' : '#ddd6fe'),
+                                                                            fontWeight: '900',
+                                                                            fontSize: '9.5px',
+                                                                            lineHeight: 1.2,
+                                                                            cursor: 'pointer',
+                                                                            display: 'inline-flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            gap: '3px',
+                                                                            whiteSpace: 'nowrap'
+                                                                        }}
+                                                                    >
+                                                                        <FileText size={10} />
+                                                                        {duty.dutySlip?.status === 'Closed'
+                                                                            ? `Slip ✓${Number(duty.dutySlip?.totalKm) > 0 ? ` (${duty.dutySlip.totalKm}km)` : ''}`
+                                                                            : (duty.dutySlip?.status === 'Opened' ? 'Close & Sign' : 'Duty Slip')}
+                                                                    </button>
+                                                                )}
                                                             </div>
                                                         </td>
 
@@ -3594,36 +3576,6 @@ const DriverPortal = () => {
                                                                         type="button"
                                                                         onClick={(e) => {
                                                                             e.stopPropagation();
-                                                                            setActiveDutySlip(duty);
-                                                                        }}
-                                                                        style={{
-                                                                            padding: '3px 7px',
-                                                                            background: duty.dutySlip?.status === 'Closed'
-                                                                                ? 'rgba(16, 185, 129, 0.2)'
-                                                                                : (duty.dutySlip?.status === 'Opened' ? 'rgba(245, 158, 11, 0.25)' : 'rgba(139, 92, 246, 0.2)'),
-                                                                            color: duty.dutySlip?.status === 'Closed'
-                                                                                ? '#34d399'
-                                                                                : (duty.dutySlip?.status === 'Opened' ? '#fbbf24' : '#c4b5fd'),
-                                                                            border: `1px solid ${duty.dutySlip?.status === 'Closed' ? 'rgba(16,185,129,0.45)' : (duty.dutySlip?.status === 'Opened' ? 'rgba(245,158,11,0.45)' : 'rgba(139,92,246,0.45)')}`,
-                                                                            borderRadius: '5px',
-                                                                            fontWeight: '900',
-                                                                            fontSize: '10.5px',
-                                                                            cursor: 'pointer',
-                                                                            display: 'inline-flex',
-                                                                            alignItems: 'center',
-                                                                            gap: '3px'
-                                                                        }}
-                                                                        title="Open / Close / View Digital Duty Slip"
-                                                                    >
-                                                                        <FileText size={10} />
-                                                                        {duty.dutySlip?.status === 'Closed'
-                                                                            ? 'Slip ✓'
-                                                                            : (duty.dutySlip?.status === 'Opened' ? 'Close' : 'Slip')}
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
                                                                             setSelectedDutyModal({
                                                                                 ...duty,
                                                                                 rowFormattedDate: row.formattedDate,
@@ -3671,260 +3623,6 @@ const DriverPortal = () => {
                         </div>
                     )}
 
-                    {/* ==================================================== */}
-                    {/* DIGITAL DUTY SLIP TAB                                */}
-                    {/* ==================================================== */}
-                    {activeTab === 'dutyslip' && (
-                        <div className="duty-slip-section" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                            {/* Top Month & Status Filter Header */}
-                            <div style={{
-                                background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.95) 0%, rgba(30, 41, 59, 0.9) 100%)',
-                                border: '1px solid rgba(255, 255, 255, 0.1)',
-                                borderRadius: '18px',
-                                padding: 'clamp(14px, 3vw, 20px)',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '14px'
-                            }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                                    <div>
-                                        <span style={{
-                                            background: 'linear-gradient(135deg, #10b981, #059669)',
-                                            color: '#fff',
-                                            padding: '3px 9px',
-                                            borderRadius: '7px',
-                                            fontSize: '10.5px',
-                                            fontWeight: '900',
-                                            letterSpacing: '0.4px'
-                                        }}>
-                                            DIGITAL LOGBOOK
-                                        </span>
-                                        <h2 style={{ color: 'white', margin: '4px 0 0', fontSize: 'clamp(18px, 4vw, 22px)', fontWeight: '900', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                            <FileText size={20} color="#34d399" />
-                                            {t('dutySlips') || 'Duty Slip'} — Open KM, Close KM & Guest Sign
-                                        </h2>
-                                    </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                        <button type="button" onClick={handlePrevRidesMonth} style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)', color: '#fff', borderRadius: '8px', width: '34px', height: '34px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                            <ChevronLeft size={16} />
-                                        </button>
-                                        <span style={{ color: '#fbbf24', fontWeight: '900', fontSize: '13.5px', minWidth: '110px', textAlign: 'center' }}>
-                                            {MONTH_NAMES[ridesMonth - 1]} {ridesYear}
-                                        </span>
-                                        <button type="button" onClick={handleNextRidesMonth} style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.14)', color: '#fff', borderRadius: '8px', width: '34px', height: '34px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                            <ChevronRight size={16} />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => fetchDutySlips(ridesMonth, ridesYear)}
-                                            disabled={dutySlipsLoading}
-                                            style={{ padding: '7px 11px', background: 'rgba(16,185,129,0.16)', border: '1px solid rgba(16,185,129,0.35)', color: '#34d399', borderRadius: '8px', fontWeight: '800', fontSize: '11.5px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                                        >
-                                            <RefreshCw size={13} className={dutySlipsLoading ? 'animate-spin' : ''} /> Refresh
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Summary Strip */}
-                                {(() => {
-                                    const pendingCnt = dutySlipsList.filter(d => (d.dutySlip?.status || 'Pending') === 'Pending').length;
-                                    const openedCnt = dutySlipsList.filter(d => d.dutySlip?.status === 'Opened').length;
-                                    const closedCnt = dutySlipsList.filter(d => d.dutySlip?.status === 'Closed').length;
-                                    const totalRunKm = dutySlipsList.reduce((acc, d) => acc + (Number(d.dutySlip?.totalKm) || 0), 0);
-                                    return (
-                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '8px' }}>
-                                            <div onClick={() => setSlipStatusFilter('Pending')} style={{ cursor: 'pointer', padding: '10px', borderRadius: '12px', background: slipStatusFilter === 'Pending' ? 'rgba(56,189,248,0.18)' : 'rgba(255,255,255,0.03)', border: '1px solid rgba(56,189,248,0.3)' }}>
-                                                <div style={{ fontSize: '10px', color: '#93c5fd', fontWeight: '800' }}>PENDING OPEN</div>
-                                                <div style={{ fontSize: '18px', fontWeight: '950', color: '#38bdf8' }}>{pendingCnt}</div>
-                                            </div>
-                                            <div onClick={() => setSlipStatusFilter('Opened')} style={{ cursor: 'pointer', padding: '10px', borderRadius: '12px', background: slipStatusFilter === 'Opened' ? 'rgba(245,158,11,0.18)' : 'rgba(255,255,255,0.03)', border: '1px solid rgba(245,158,11,0.3)' }}>
-                                                <div style={{ fontSize: '10px', color: '#fde68a', fontWeight: '800' }}>RIDE RUNNING</div>
-                                                <div style={{ fontSize: '18px', fontWeight: '950', color: '#fbbf24' }}>{openedCnt}</div>
-                                            </div>
-                                            <div onClick={() => setSlipStatusFilter('Closed')} style={{ cursor: 'pointer', padding: '10px', borderRadius: '12px', background: slipStatusFilter === 'Closed' ? 'rgba(16,185,129,0.18)' : 'rgba(255,255,255,0.03)', border: '1px solid rgba(16,185,129,0.3)' }}>
-                                                <div style={{ fontSize: '10px', color: '#86efac', fontWeight: '800' }}>CLOSED & SIGNED</div>
-                                                <div style={{ fontSize: '18px', fontWeight: '950', color: '#34d399' }}>{closedCnt}</div>
-                                            </div>
-                                            <div onClick={() => setSlipStatusFilter('all')} style={{ cursor: 'pointer', padding: '10px', borderRadius: '12px', background: slipStatusFilter === 'all' ? 'rgba(139,92,246,0.18)' : 'rgba(255,255,255,0.03)', border: '1px solid rgba(139,92,246,0.3)' }}>
-                                                <div style={{ fontSize: '10px', color: '#ddd6fe', fontWeight: '800' }}>MONTH KM LOGGED</div>
-                                                <div style={{ fontSize: '18px', fontWeight: '950', color: '#c4b5fd' }}>{totalRunKm.toLocaleString('en-IN')} KM</div>
-                                            </div>
-                                        </div>
-                                    );
-                                })()}
-                            </div>
-
-                            {/* Duty Slip Cards */}
-                            {dutySlipsLoading ? (
-                                <div className="glass-card" style={{ padding: '48px', textAlign: 'center' }}>
-                                    <div className="spinner" style={{ margin: '0 auto' }}></div>
-                                </div>
-                            ) : (() => {
-                                const visibleSlips = dutySlipsList.filter(item => {
-                                    const st = item.dutySlip?.status || 'Pending';
-                                    return slipStatusFilter === 'all' || st === slipStatusFilter;
-                                });
-                                if (visibleSlips.length === 0) {
-                                    return (
-                                        <div className="glass-card" style={{ padding: '44px 20px', textAlign: 'center', borderRadius: '18px' }}>
-                                            <FileText size={48} color="#34d399" style={{ margin: '0 auto 12px', opacity: 0.6 }} />
-                                            <h3 style={{ color: '#fff', fontSize: '17px', fontWeight: '800', marginBottom: '6px' }}>
-                                                {t('noDutySlips') || 'No Duty Slips Found'}
-                                            </h3>
-                                            <p style={{ color: 'rgba(255,255,255,0.55)', fontSize: '12.5px' }}>
-                                                Assigned rides for {MONTH_NAMES[ridesMonth - 1]} {ridesYear} will appear here for Opening KM, Closing KM & Guest Digital Signature.
-                                            </p>
-                                        </div>
-                                    );
-                                }
-                                return (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                        {visibleSlips.map((item) => {
-                                            const slip = item.dutySlip || {};
-                                            const st = slip.status || 'Pending';
-                                            return (
-                                                <div
-                                                    key={item._id}
-                                                    style={{
-                                                        background: 'linear-gradient(145deg, #111827 0%, #0b1120 100%)',
-                                                        border: st === 'Opened'
-                                                            ? '1.5px solid rgba(245, 158, 11, 0.55)'
-                                                            : (st === 'Closed' ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(255,255,255,0.12)'),
-                                                        borderRadius: '16px',
-                                                        padding: '14px 16px',
-                                                        display: 'flex',
-                                                        flexDirection: 'column',
-                                                        gap: '10px'
-                                                    }}
-                                                >
-                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', flexWrap: 'wrap' }}>
-                                                        <div>
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                                                {slip.slipNumber && (
-                                                                    <span style={{ fontSize: '10.5px', fontWeight: '900', color: '#fbbf24', background: 'rgba(245,158,11,0.16)', padding: '2px 7px', borderRadius: '6px' }}>
-                                                                        #{slip.slipNumber}
-                                                                    </span>
-                                                                )}
-                                                                <span style={{ fontSize: '12px', fontWeight: '800', color: '#94a3b8' }}>
-                                                                    📅 {item.dateFormatted} • {item.time}
-                                                                </span>
-                                                                {item.isToday && (
-                                                                    <span style={{ fontSize: '9.5px', fontWeight: '900', background: '#38bdf8', color: '#000', padding: '1px 6px', borderRadius: '4px' }}>
-                                                                        TODAY
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            <div style={{ fontSize: '15.5px', fontWeight: '950', color: '#fff', marginTop: '4px' }}>
-                                                                👤 {item.clientName} {item.bookingId ? `(${item.bookingId})` : ''}
-                                                            </div>
-                                                            <div style={{ fontSize: '12px', color: '#bae6fd', fontWeight: '700' }}>
-                                                                🚗 {item.vehicleNumber} ({item.carType}) • {item.duty}
-                                                            </div>
-                                                            {(item.hotel || item.pickupPoint) && (
-                                                                <div style={{ fontSize: '11.5px', color: '#94a3b8', marginTop: '2px' }}>
-                                                                    📍 {item.hotel || item.pickupPoint}
-                                                                </div>
-                                                            )}
-                                                        </div>
-
-                                                        <span style={{
-                                                            padding: '4px 10px',
-                                                            borderRadius: '8px',
-                                                            fontSize: '11px',
-                                                            fontWeight: '900',
-                                                            background: st === 'Closed' ? 'rgba(16,185,129,0.2)' : (st === 'Opened' ? 'rgba(245,158,11,0.2)' : 'rgba(56,189,248,0.16)'),
-                                                            color: st === 'Closed' ? '#34d399' : (st === 'Opened' ? '#fbbf24' : '#38bdf8'),
-                                                            border: `1px solid ${st === 'Closed' ? 'rgba(16,185,129,0.4)' : (st === 'Opened' ? 'rgba(245,158,11,0.4)' : 'rgba(56,189,248,0.35)')}`
-                                                        }}>
-                                                            {st === 'Closed' ? '✅ Closed & Signed' : (st === 'Opened' ? '🚗 Running' : '🟡 Pending Open')}
-                                                        </span>
-                                                    </div>
-
-                                                    {/* Live KM / Proof Summary Strip */}
-                                                    {st !== 'Pending' && (
-                                                        <div style={{
-                                                            display: 'flex',
-                                                            gap: '12px',
-                                                            flexWrap: 'wrap',
-                                                            padding: '8px 12px',
-                                                            borderRadius: '10px',
-                                                            background: 'rgba(255,255,255,0.03)',
-                                                            fontSize: '12px',
-                                                            fontWeight: '800'
-                                                        }}>
-                                                            <span>Open: <strong style={{ color: '#38bdf8' }}>{slip.openingKm ?? '—'} KM</strong></span>
-                                                            {st === 'Closed' && (
-                                                                <>
-                                                                    <span>Close: <strong style={{ color: '#fbbf24' }}>{slip.closingKm ?? '—'} KM</strong></span>
-                                                                    <span>Run: <strong style={{ color: '#4ade80' }}>{slip.totalKm ?? 0} KM</strong></span>
-                                                                    {slip.guestSignatureUrl && <span style={{ color: '#4ade80' }}>✍️ Guest Signed</span>}
-                                                                </>
-                                                            )}
-                                                        </div>
-                                                    )}
-
-                                                    {/* Actions */}
-                                                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setActiveDutySlip(item)}
-                                                            style={{
-                                                                flex: 1,
-                                                                minWidth: '170px',
-                                                                padding: '10px 14px',
-                                                                borderRadius: '10px',
-                                                                border: st === 'Closed' ? '1px solid rgba(56,189,248,0.4)' : 'none',
-                                                                background: st === 'Closed'
-                                                                    ? 'rgba(56, 189, 248, 0.16)'
-                                                                    : (st === 'Opened'
-                                                                        ? 'linear-gradient(135deg, #f59e0b, #d97706)'
-                                                                        : 'linear-gradient(135deg, #10b981, #059669)'),
-                                                                color: st === 'Opened' ? '#000' : '#fff',
-                                                                fontWeight: '900',
-                                                                fontSize: '12.5px',
-                                                                cursor: 'pointer',
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                gap: '6px'
-                                                            }}
-                                                        >
-                                                            <FileText size={15} />
-                                                            {st === 'Closed'
-                                                                ? (t('viewDutySlip') || 'View / Download PDF Slip')
-                                                                : (st === 'Opened'
-                                                                    ? (t('closeRide') || 'Close Ride & Guest Sign')
-                                                                    : (t('openRide') || 'Open Ride (Start KM + Photo)'))}
-                                                        </button>
-                                                        {item.mobileNumber && (
-                                                            <a
-                                                                href={`tel:${item.mobileNumber}`}
-                                                                style={{
-                                                                    padding: '10px 14px',
-                                                                    borderRadius: '10px',
-                                                                    background: 'rgba(16,185,129,0.16)',
-                                                                    border: '1px solid rgba(16,185,129,0.35)',
-                                                                    color: '#34d399',
-                                                                    fontWeight: '800',
-                                                                    fontSize: '12px',
-                                                                    textDecoration: 'none',
-                                                                    display: 'inline-flex',
-                                                                    alignItems: 'center',
-                                                                    gap: '5px'
-                                                                }}
-                                                            >
-                                                                <Phone size={14} /> Call
-                                                            </a>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                );
-                            })()}
-                        </div>
-                    )}
                 </div>
             </div>
             {/* --- DUTY DETAILS POPUP MODAL (Click to view full info) --- */}

@@ -168,11 +168,18 @@ export const generateDutySlipPDF = async (duty, company = {}, driverInfo = {}) =
 
     y = doc.lastAutoTable.finalY + 6;
 
-    // 4. Optional Extras & Remarks Table
+    // 4. Optional Cash, Extra Office KM & Remarks Table
     const extrasRows = [];
-    if (Number(slip.tollAmount) > 0) extrasRows.push(['Toll Paid (₹)', `Rs. ${Number(slip.tollAmount).toLocaleString('en-IN')}`]);
-    if (Number(slip.parkingAmount) > 0) extrasRows.push(['Parking Paid (₹)', `Rs. ${Number(slip.parkingAmount).toLocaleString('en-IN')}`]);
-    if (Number(slip.otherCharges) > 0) extrasRows.push(['Other Charges (₹)', `Rs. ${Number(slip.otherCharges).toLocaleString('en-IN')}`]);
+    if (Number(slip.extraKm) > 0) {
+        const tripKmVal = Number(slip.totalKm || 0);
+        const extraKmVal = Number(slip.extraKm || 0);
+        const grandKmVal = Number(slip.totalWithExtraKm) || (tripKmVal + extraKmVal);
+        if (Number(slip.extraPickupKm) > 0) extrasRows.push(['Office -> Pickup Extra KM', `${Number(slip.extraPickupKm).toLocaleString('en-IN')} KM`]);
+        if (Number(slip.extraReturnKm) > 0) extrasRows.push(['Drop -> Office Extra KM', `${Number(slip.extraReturnKm).toLocaleString('en-IN')} KM`]);
+        extrasRows.push(['Total Extra Office KM', `+${extraKmVal.toLocaleString('en-IN')} KM`]);
+        extrasRows.push(['Grand Total Vehicle KM', `${grandKmVal.toLocaleString('en-IN')} KM (${tripKmVal} Trip + ${extraKmVal} Office)`]);
+        if (slip.extraKmNote) extrasRows.push(['Extra KM Note', slip.extraKmNote]);
+    }
     if (Number(slip.cashCollected) > 0) extrasRows.push(['Cash Collected From Guest', `Rs. ${Number(slip.cashCollected).toLocaleString('en-IN')}`]);
     if (Number(slip.guestRating) > 0) extrasRows.push(['Guest Rating', `${slip.guestRating} / 5 Stars`]);
     if (slip.openLocation?.address) extrasRows.push(['Open GPS', slip.openLocation.address]);
