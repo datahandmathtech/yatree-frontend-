@@ -3,10 +3,11 @@ import axios from '../../api/axios';
 import { 
     Calendar, Plus, Phone, MessageSquare, Edit3, Trash2, 
     CheckCircle2, Clock, Car, User, Search, Download, 
-    ExternalLink, RefreshCw, Sparkles, Filter, ChevronRight, ChevronLeft, Check, CalendarRange
+    ExternalLink, RefreshCw, Sparkles, Filter, ChevronRight, ChevronLeft, Check, CalendarRange, FileText
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import PremiumDateInput from './PremiumDateInput';
+import DutySlipModal from './DutySlipModal';
 import { todayIST, toISTDateString } from '../../utils/istUtils';
 
 // Formats date into short key like "1-10", "2-10" using IST
@@ -67,6 +68,7 @@ export default function LiveDRSExcelView({
 }) {
     // Mode: 'month' (Full Month Sheet), 'single' (Single Date Sheet), 'range' (Date Range Sheet)
     const [filterMode, setFilterMode] = useState('month');
+    const [viewingDutySlip, setViewingDutySlip] = useState(null);
 
     // Helper to check if a vehicle is already assigned on a target date to another duty
     const checkDutyVehicleConflict = (carNoOrId, targetDateStr, excludeDutyId) => {
@@ -1574,9 +1576,32 @@ export default function LiveDRSExcelView({
                                                         )}
                                                     </td>
 
-                                                    {/* Actions: ONLY Edit and Delete */}
+                                                    {/* Actions: Duty Slip (when opened/closed), Edit, and Delete */}
                                                     <td style={{ padding: '8px 12px', textAlign: 'center' }}>
                                                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>
+                                                            {(duty.dutySlip?.status === 'Opened' || duty.dutySlip?.status === 'Closed') && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setViewingDutySlip(duty)}
+                                                                    title={duty.dutySlip?.status === 'Closed' ? 'View Signed Digital Duty Slip & Photos' : 'View Live Opened Duty Slip'}
+                                                                    style={{
+                                                                        padding: '4px 7px',
+                                                                        background: duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                                                                        border: `1px solid ${duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.45)'}`,
+                                                                        borderRadius: '6px',
+                                                                        color: duty.dutySlip?.status === 'Closed' ? '#34d399' : '#fbbf24',
+                                                                        cursor: 'pointer',
+                                                                        display: 'inline-flex',
+                                                                        alignItems: 'center',
+                                                                        gap: '3px',
+                                                                        fontSize: '10.5px',
+                                                                        fontWeight: '900'
+                                                                    }}
+                                                                >
+                                                                    <FileText size={12} />
+                                                                    {duty.dutySlip?.status === 'Closed' ? 'Slip' : 'Live'}
+                                                                </button>
+                                                            )}
                                                             <button
                                                                 onClick={() => startInlineEdit(duty)}
                                                                 title="Edit Row"
@@ -1619,6 +1644,15 @@ export default function LiveDRSExcelView({
                     ))}
                 </datalist>
             </div>
+
+            {viewingDutySlip && (
+                <DutySlipModal
+                    duty={viewingDutySlip}
+                    company={selectedCompany}
+                    readOnly={true}
+                    onClose={() => setViewingDutySlip(null)}
+                />
+            )}
         </div>
     );
 }
