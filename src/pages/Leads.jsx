@@ -940,12 +940,14 @@ export default function Leads() {
             const sDate = toLocalDateString(lead.travelStartDate);
             const eDate = toLocalDateString(lead.travelEndDate);
             const todayStr = toLocalDateString(new Date());
-            const isConfirmedLead = (lead.status === 'Confirmed' || lead.status === 'Converted' || !!lead.bookingId || Number(lead.advancePayment) > 0) && lead.status !== 'Cancelled' && lead.status !== 'Lost' && lead.priority !== 'Lost';
+            const isConfirmedLead = (lead.status === 'Confirmed' || lead.status === 'Converted' || !!lead.bookingId || !!lead.bookingRef || Number(lead.advancePayment) > 0) && lead.status !== 'Cancelled' && lead.status !== 'Lost' && lead.priority !== 'Lost';
             const isDatePassed = (sDate && sDate < todayStr) || (eDate && eDate <= todayStr);
             const isAutoLost = lead.status === 'Lost' || lead.priority === 'Lost' || lead.status === 'Cancelled' || (!isConfirmedLead && isDatePassed);
             const savedExcluded = Array.isArray(lead.excludedDates) ? lead.excludedDates : [];
             setFormData({
                 bookingReference: lead.bookingReference || 'Direct',
+                bookingRef: lead.bookingRef || null,
+                bookingId: lead.bookingId || null,
                 travelAgent: lead.travelAgent || '',
                 travelAgentName: lead.travelAgentName || '',
                 travelAgentMobile: lead.travelAgentMobile || '',
@@ -983,24 +985,40 @@ export default function Leads() {
                         const r = d.rate !== undefined ? d.rate : 0;
                         const a = d.amount !== undefined ? d.amount : (q * r);
                         return {
+                            ...(d._id ? { _id: d._id } : {}),
                             dayNo: d.dayNo || i + 1,
                             date: toLocalDateString(d.date),
                             time: d.time || '09:00 AM',
                             isApg: d.isApg || d.time === 'APG',
+                            pickupPoint: d.pickupPoint || '',
+                            stayType: d.stayType || '',
                             duty: d.duty || d.description || 'Standard Duty',
                             description: d.duty || d.description || 'Standard Duty',
                             vehicleType: d.vehicleType || lead.carType || 'Innova Crysta',
                             vehicleCount: q,
                             quantity: q,
                             rate: r,
-                            amount: a
+                            amount: a,
+                            km: d.km || 0,
+                            driver: d.driver || null,
+                            driverId: d.driverId || '',
+                            driverName: d.driverName || '',
+                            driverPhone: d.driverPhone || '',
+                            vehicle: d.vehicle || null,
+                            vehicleId: d.vehicleId || '',
+                            vehicleNumber: d.vehicleNumber || '',
+                            isOutsideCar: Boolean(d.isOutsideCar),
+                            ownerName: d.ownerName || '',
+                            vendorName: d.vendorName || '',
+                            buyAmount: d.buyAmount || ''
                         };
                     });
                     return mapped;
                 })(),
                 extraCharges: lead.extraCharges || [],
                 totalAmount: (() => {
-                    const mapped = (lead.itinerary || []).map((d, i) => {
+                    if (Number(lead.totalAmount) > 0) return Number(lead.totalAmount);
+                    const mapped = (lead.itinerary || []).map((d) => {
                         const q = d.quantity || d.vehicleCount || lead.numberOfCars || 1;
                         const r = d.rate !== undefined ? d.rate : 0;
                         return d.amount !== undefined ? Number(d.amount) : (q * r);
@@ -1162,12 +1180,16 @@ export default function Leads() {
                 bookingReference: isAgent ? 'Travel Agent' : formData.bookingReference,
                 travelAgent: (isAgent && formData.travelAgent) ? formData.travelAgent : null,
                 salesUser: formData.salesUser || null,
-                bookingRef: formData.bookingRef || null,
+                bookingRef: formData.bookingRef || editingLead?.bookingRef || null,
+                bookingId: formData.bookingId || editingLead?.bookingId || null,
                 company: selectedCompany._id
             };
 
             if (editingLead) {
                 await axios.put(`/api/leads/single/${editingLead._id}`, payload);
+                if (editingLead.status === 'Confirmed' || editingLead.status === 'Converted' || editingLead.bookingRef || editingLead.bookingId) {
+                    fetchAllCompanyBookings();
+                }
             } else {
                 await axios.post('/api/leads', payload);
             }

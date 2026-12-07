@@ -327,7 +327,6 @@ const Sidebar = ({ isOpen, onClose }) => {
                     <NavItem item={{ path: '/admin/bookings', label: 'Confirmed' }} onClick={onClose} isSubItem />
                     <NavItem item={{ path: '/admin/completed-bookings', label: 'Completed' }} onClick={onClose} isSubItem />
                     <NavItem item={{ path: '/admin/client-ledgers?tab=agents', label: 'Travel Agents', labelKey: 'travel_agents' }} onClick={onClose} isSubItem />
-                    <NavItem item={{ path: '/admin/client-ledgers', label: 'Client Ledgers', labelKey: 'client_ledgers' }} onClick={onClose} isSubItem />
                     <NavItem item={{ path: '/admin/bank-book', label: 'Bank Book / Ledger', labelKey: 'bank_book' }} onClick={onClose} isSubItem />
                     <NavItem item={{ path: '/admin/cash-book', label: 'Cash Book / Ledger', labelKey: 'cash_book' }} onClick={onClose} isSubItem />
                     <NavItem item={{ path: '/admin/invoices', label: 'Tax Invoices', labelKey: 'tax_invoices' }} onClick={onClose} isSubItem />

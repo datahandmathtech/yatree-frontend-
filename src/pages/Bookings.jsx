@@ -19,7 +19,7 @@ import EditBookingModal from '../components/common/EditBookingModal';
 import ClientLedgerDrawer from '../components/common/ClientLedgerDrawer';
 import AssignDriverModal from '../components/common/AssignDriverModal';
 import BankSelector from '../components/common/BankSelector';
-import { getFinancialYear, getAvailableFinancialYears } from '../utils/istUtils';
+import { toISTDateString, getFinancialYear, getAvailableFinancialYears } from '../utils/istUtils';
 
 const MONTH_TABS = [
     'All Months', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'
@@ -1631,8 +1631,17 @@ export default function Bookings() {
                                         <td style={{ padding: '14px 16px' }}>
                                               <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'flex-start' }}>
                                                   {(() => {
-                                                       const drsArr = Array.isArray(bkg.drsDuties) ? bkg.drsDuties : [];
-                                                       const itinArr = Array.isArray(bkg.itinerary) ? bkg.itinerary : [];
+                                                       const excludedSet = new Set(
+                                                           (Array.isArray(bkg.excludedDates) ? bkg.excludedDates : [])
+                                                               .map(d => toISTDateString(d) || String(d).slice(0, 10))
+                                                               .filter(Boolean)
+                                                       );
+                                                       const drsArr = (Array.isArray(bkg.drsDuties) ? bkg.drsDuties : []).filter(
+                                                           d => d && (!d.date || !excludedSet.has(toISTDateString(d.date) || String(d.date).slice(0, 10)))
+                                                       );
+                                                       const itinArr = (Array.isArray(bkg.itinerary) ? bkg.itinerary : []).filter(
+                                                           it => it && (!it.date || !excludedSet.has(toISTDateString(it.date) || String(it.date).slice(0, 10)))
+                                                       );
                                                        const isLiveInDrs = drsArr.length > 0;
 
                                                        const allVehiclesSet = new Set();
@@ -1671,7 +1680,9 @@ export default function Bookings() {
                                                            const eMid = new Date(eDate.getFullYear(), eDate.getMonth(), eDate.getDate());
                                                            tourDaysCount = Math.max(1, Math.round((eMid - sMid) / 86400000) + 1);
                                                        }
-                                                       const excludedCount = Array.isArray(bkg.excludedDates) ? bkg.excludedDates.length : 0;
+                                                       const sStr = bkg.travelStartDate ? toISTDateString(bkg.travelStartDate) : '';
+                                                       const eStr = bkg.travelEndDate ? toISTDateString(bkg.travelEndDate) : sStr;
+                                                       const excludedCount = Array.from(excludedSet).filter(d => (!sStr || d >= sStr) && (!eStr || d <= eStr)).length;
                                                        const activeDaysCount = Math.max(1, tourDaysCount - excludedCount);
                                                        const itinExpectedDuties = itinArr.length > 0
                                                             ? itinArr.reduce((sum, it) => sum + Math.max(1, Number(it.quantity || it.vehicleCount) || 1), 0)

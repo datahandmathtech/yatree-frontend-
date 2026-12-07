@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Car, CheckCircle, Plus, Trash2, Copy, Save, Search, Moon, RotateCcw, Check, AlertTriangle } from 'lucide-react';
 import axios from '../../api/axios';
+import { toISTDateString } from '../../utils/istUtils';
 
 const inputStyle = {
     background: '#070d18',
@@ -174,6 +175,14 @@ function DriverSelectDropdown({ day, idx, driversList, onSelectDriver, onSelectC
                                 🚫 Remove / Clear Driver
                             </div>
                         )}
+                        <div
+                            onClick={() => { onSelectCustom(); setIsOpen(false); }}
+                            style={{ padding: '7px 8px', marginBottom: '4px', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer', color: '#fbbf24', fontSize: '11.5px', fontWeight: '800', textAlign: 'center', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.08)' }}
+                            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(245, 158, 11, 0.18)'}
+                            onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(245, 158, 11, 0.08)'}
+                        >
+                            + Other / Outsourced Driver (Custom)
+                        </div>
                         {filteredDrivers.length > 0 ? (
                             filteredDrivers.map(drv => (
                                 <div
@@ -194,14 +203,6 @@ function DriverSelectDropdown({ day, idx, driversList, onSelectDriver, onSelectC
                         ) : (
                             <div style={{ padding: '12px', textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontSize: '11px' }}>No drivers found for "{search}"</div>
                         )}
-                        <div
-                            onClick={() => { onSelectCustom(); setIsOpen(false); }}
-                            style={{ padding: '7px 8px', marginTop: '3px', borderTop: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer', color: '#fbbf24', fontSize: '11.5px', fontWeight: '800', textAlign: 'center', borderRadius: '4px' }}
-                            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(245, 158, 11, 0.15)'}
-                            onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                        >
-                            + Other / Outsourced Driver (Custom)
-                        </div>
                     </div>
                 </div>
             )}
@@ -614,18 +615,26 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         const bkg = activeBooking || booking;
         if (!bkg) return;
 
-        const sRaw = bkg.travelStartDate ? new Date(bkg.travelStartDate) : new Date();
-        const s = isNaN(sRaw.getTime()) ? new Date() : sRaw;
-        const eRaw = bkg.travelEndDate ? new Date(bkg.travelEndDate) : s;
-        const e = isNaN(eRaw.getTime()) || eRaw < s ? s : eRaw;
+        const toAssignDateStr = (val) => {
+            if (!val) return '';
+            return toISTDateString(val) || (typeof val === 'string' && val.length >= 10 ? val.slice(0, 10) : '');
+        };
 
-        const sMidnight = new Date(s.getFullYear(), s.getMonth(), s.getDate());
-        const eMidnight = new Date(e.getFullYear(), e.getMonth(), e.getDate());
-        const dateRangeDays = Math.max(1, Math.round((eMidnight - sMidnight) / 86400000) + 1);
+        const startStr = toAssignDateStr(bkg.travelStartDate) || toAssignDateStr(new Date());
+        const rawEndStr = toAssignDateStr(bkg.travelEndDate) || startStr;
+        const endStr = rawEndStr < startStr ? startStr : rawEndStr;
+
+        const [sy, sm, sd] = startStr.split('-').map(Number);
+        const [ey, em, ed] = endStr.split('-').map(Number);
+        const sMidnight = new Date(sy, sm - 1, sd);
+        const eMidnight = new Date(ey, em - 1, ed);
+        const dateRangeDays = (!isNaN(sMidnight.getTime()) && !isNaN(eMidnight.getTime()))
+            ? Math.max(1, Math.round((eMidnight - sMidnight) / 86400000) + 1)
+            : 1;
 
         const excludedSet = new Set(
             Array.isArray(bkg.excludedDates)
-                ? bkg.excludedDates.map(d => String(d).slice(0, 10))
+                ? bkg.excludedDates.map(d => toAssignDateStr(d)).filter(Boolean)
                 : []
         );
 
@@ -643,18 +652,19 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         const effectiveActiveDates = activeCalendarDates.length > 0 ? activeCalendarDates : allCalendarDates;
 
         const existingItin = (Array.isArray(bkg.itinerary) ? bkg.itinerary : []).filter(
-            it => !it.date || !excludedSet.has(String(it.date).slice(0, 10))
+            it => !it.date || !excludedSet.has(toAssignDateStr(it.date))
         );
         const existingDrs = (Array.isArray(bkg.drsDuties) ? bkg.drsDuties : []).filter(
-            dr => typeof dr === 'object' && dr !== null && (!dr.date || !excludedSet.has(new Date(dr.date).toISOString().slice(0, 10)))
+            dr => typeof dr === 'object' && dr !== null && (!dr.date || !excludedSet.has(toAssignDateStr(dr.date)))
         );
 
         const usedDrsIds = new Set();
         const days = [];
 
         // STRICT FIX: Tour days count is strictly defined by effectiveActiveDates (real booking dates)
-        const tourDates = effectiveActiveDates.length > 0 ? effectiveActiveDates : (existingItin.map(it => it.date ? String(it.date).slice(0, 10) : '').filter(Boolean));
-        const finalDates = tourDates.length > 0 ? tourDates : [allCalendarDates[0] || new Date().toISOString().slice(0, 10)];
+        const tourDates = effectiveActiveDates.length > 0 ? effectiveActiveDates : (existingItin.map(it => toAssignDateStr(it.date)).filter(Boolean));
+        const finalDates = tourDates.length > 0 ? tourDates : [allCalendarDates[0] || toAssignDateStr(new Date())];
+        const finalDatesSet = new Set(finalDates);
         const bkgCarsCount = Math.max(1, Number(bkg.numberOfCars) || 1);
 
         finalDates.forEach((defaultDateStr, dIdx) => {
@@ -663,15 +673,18 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             // Find all DRS duties for this exact date
             const drsForThisDate = existingDrs.filter(dr => {
                 if (usedDrsIds.has(String(dr._id))) return false;
-                const dDateStr = dr.date ? new Date(dr.date).toISOString().slice(0, 10) : '';
+                const dDateStr = toAssignDateStr(dr.date);
                 return dDateStr && dDateStr === defaultDateStr;
             });
 
-            // Find all itinerary items for this date / dayNo
-            const itinForThisDate = existingItin.filter(it => {
-                const itDateStr = it.date ? String(it.date).slice(0, 10) : '';
-                return (itDateStr && itDateStr === defaultDateStr) || Number(it.dayNo) === dayNo;
-            });
+            // Find all itinerary items for this exact date first; fall back to dayNo only for undated/unmatched items
+            const itinByDate = existingItin.filter(it => toAssignDateStr(it.date) === defaultDateStr);
+            const itinForThisDate = itinByDate.length > 0
+                ? itinByDate
+                : existingItin.filter(it => {
+                    const itDateStr = toAssignDateStr(it.date);
+                    return (!itDateStr || !finalDatesSet.has(itDateStr)) && Number(it.dayNo) === dayNo;
+                });
 
             // How many cars should appear on this date based on day-wise itinerary quantity
             const dayItinCars = itinForThisDate.reduce((sum, it) => sum + Math.max(1, Number(it.quantity || it.vehicleCount) || 1), 0);
@@ -681,7 +694,11 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             for (let cIdx = 0; cIdx < carsCountForDate; cIdx++) {
                 let drsItem = drsForThisDate[cIdx];
                 if (!drsItem && cIdx === 0) {
-                    drsItem = existingDrs.find(dr => !usedDrsIds.has(String(dr._id)) && Number(dr.dayNo) === dayNo);
+                    drsItem = existingDrs.find(dr => {
+                        if (usedDrsIds.has(String(dr._id))) return false;
+                        const dDateStr = toAssignDateStr(dr.date);
+                        return (!dDateStr || !finalDatesSet.has(dDateStr)) && Number(dr.dayNo) === dayNo;
+                    });
                 }
                 if (drsItem) usedDrsIds.add(String(drsItem._id));
 
@@ -1296,12 +1313,41 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             .filter((_, i) => !(Number(assignItinerary[i]?.amount) > 0));
     }, [assignItinerary]);
 
+    const agreedBookingTotal = useMemo(() => {
+        return Math.round(Number(booking?.totalAmount || booking?.packagePrice) || 0);
+    }, [booking]);
+
+    const assignedRowsTotal = useMemo(() => {
+        return Math.round((assignItinerary || []).reduce((acc, d) => acc + (Number(d.amount) || 0), 0));
+    }, [assignItinerary]);
+
+    const amountDifference = agreedBookingTotal > 0 ? (assignedRowsTotal - agreedBookingTotal) : 0;
+    const isTotalMismatch = agreedBookingTotal > 0 && amountDifference !== 0;
+
     const handleSaveDriverAssignments = async (e) => {
         if (e && e.preventDefault) e.preventDefault();
         if (missingAmountRows.length > 0) {
             const labels = missingAmountRows.slice(0, 6).map(r => `Day ${r.dayNo}`).join(', ');
             const extra = missingAmountRows.length > 6 ? ` (+${missingAmountRows.length - 6} more)` : '';
             alert(`Amount (₹) fill karna zaroori hai! ${missingAmountRows.length} row(s) me Amount missing hai: ${labels}${extra}.\nHar ek row me Amount (> 0) daalein tabhi Save & Sync to DRS hoga.`);
+            return;
+        }
+        if (isTotalMismatch) {
+            if (amountDifference > 0) {
+                alert(
+                    `Amount limit exceeded!\n\n` +
+                    `Booking Agreed Total: ₹${agreedBookingTotal.toLocaleString('en-IN')}\n` +
+                    `Entered Duty Total: ₹${assignedRowsTotal.toLocaleString('en-IN')} (₹${amountDifference.toLocaleString('en-IN')} zyada)\n\n` +
+                    `Total jitna booking me decide hua hai (₹${agreedBookingTotal.toLocaleString('en-IN')}) utna hi hona chahiye. Package badhana hai toh pehle Lead/Booking me total update karein.`
+                );
+            } else {
+                alert(
+                    `Total amount mismatch!\n\n` +
+                    `Booking Agreed Total: ₹${agreedBookingTotal.toLocaleString('en-IN')}\n` +
+                    `Entered Duty Total: ₹${assignedRowsTotal.toLocaleString('en-IN')} (₹${Math.abs(amountDifference).toLocaleString('en-IN')} kam)\n\n` +
+                    `Sabhi rows ka total exact ₹${agreedBookingTotal.toLocaleString('en-IN')} hona chahiye.`
+                );
+            }
             return;
         }
         try {
@@ -1353,7 +1399,8 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
 
             if (booking._id && !String(booking._id).startsWith('bkg-mock')) {
                 await axios.post(`/api/bookings/${booking._id}/assign-drivers`, {
-                    itinerary: normalizedItinerary
+                    itinerary: normalizedItinerary,
+                    enforceBookingTotal: agreedBookingTotal > 0
                 });
             }
             alert('Drivers, Vehicles & Duty Schedule saved and synced to Live DRS!');
@@ -2259,12 +2306,27 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     flexWrap: 'wrap',
                     gap: '10px'
                 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px', fontSize: '13px', color: 'rgba(255,255,255,0.75)', flexWrap: 'wrap' }}>
-                        <span>
-                            Package Total: <strong style={{ color: '#4ade80', fontSize: '14px' }}>
-                                ₹{(assignItinerary.reduce((acc, d) => acc + (Number(d.amount) || 0), 0) || Number(booking.totalAmount) || 0).toLocaleString('en-IN')}
-                            </strong>
-                        </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '13px', color: 'rgba(255,255,255,0.75)', flexWrap: 'wrap' }}>
+                        {agreedBookingTotal > 0 ? (
+                            <>
+                                <span>
+                                    Booking Total: <strong style={{ color: '#fbbf24', fontSize: '14px' }}>
+                                        ₹{agreedBookingTotal.toLocaleString('en-IN')}
+                                    </strong>
+                                </span>
+                                <span>
+                                    Assigned Total: <strong style={{ color: isTotalMismatch ? '#f87171' : '#4ade80', fontSize: '14px' }}>
+                                        ₹{assignedRowsTotal.toLocaleString('en-IN')}
+                                    </strong>
+                                </span>
+                            </>
+                        ) : (
+                            <span>
+                                Package Total: <strong style={{ color: '#4ade80', fontSize: '14px' }}>
+                                    ₹{assignedRowsTotal.toLocaleString('en-IN')}
+                                </strong>
+                            </span>
+                        )}
                         {missingAmountRows.length > 0 && (
                             <span style={{
                                 display: 'inline-flex',
@@ -2280,6 +2342,25 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                             }}>
                                 <AlertTriangle size={14} color="#f87171" />
                                 {missingAmountRows.length} row(s) missing Amount (₹) — Har row me Amount fill karein
+                            </span>
+                        )}
+                        {isTotalMismatch && (
+                            <span style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '4px 10px',
+                                borderRadius: '8px',
+                                background: amountDifference > 0 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(245, 158, 11, 0.16)',
+                                border: amountDifference > 0 ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(245, 158, 11, 0.45)',
+                                color: amountDifference > 0 ? '#fca5a5' : '#fde68a',
+                                fontSize: '11.5px',
+                                fontWeight: '800'
+                            }}>
+                                <AlertTriangle size={14} color={amountDifference > 0 ? '#f87171' : '#fbbf24'} />
+                                {amountDifference > 0
+                                    ? `₹${amountDifference.toLocaleString('en-IN')} zyada hai! Max Booking Total ₹${agreedBookingTotal.toLocaleString('en-IN')} hi hona chahiye`
+                                    : `₹${Math.abs(amountDifference).toLocaleString('en-IN')} baaki hai (Total exact ₹${agreedBookingTotal.toLocaleString('en-IN')} karein)`}
                             </span>
                         )}
                     </div>
@@ -2304,23 +2385,29 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                         <button
                             type="button"
                             onClick={handleSaveDriverAssignments}
-                            disabled={savingAssignment || missingAmountRows.length > 0}
-                            title={missingAmountRows.length > 0 ? 'Fill Amount (> 0) in every row before saving & syncing to DRS' : 'Save & Sync to Live DRS'}
+                            disabled={savingAssignment || missingAmountRows.length > 0 || isTotalMismatch}
+                            title={
+                                missingAmountRows.length > 0
+                                    ? 'Fill Amount (> 0) in every row before saving & syncing to DRS'
+                                    : (isTotalMismatch
+                                        ? `Assigned Total (₹${assignedRowsTotal.toLocaleString('en-IN')}) must equal Booking Total (₹${agreedBookingTotal.toLocaleString('en-IN')})`
+                                        : 'Save & Sync to Live DRS')
+                            }
                             style={{
                                 padding: '9px 20px',
-                                background: (savingAssignment || missingAmountRows.length > 0)
+                                background: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch)
                                     ? 'rgba(148, 163, 184, 0.25)'
                                     : 'linear-gradient(135deg, #10b981, #059669)',
-                                color: (savingAssignment || missingAmountRows.length > 0) ? 'rgba(255,255,255,0.45)' : 'white',
-                                border: (savingAssignment || missingAmountRows.length > 0) ? '1px solid rgba(255,255,255,0.15)' : 'none',
+                                color: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch) ? 'rgba(255,255,255,0.45)' : 'white',
+                                border: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch) ? '1px solid rgba(255,255,255,0.15)' : 'none',
                                 borderRadius: '8px',
-                                cursor: (savingAssignment || missingAmountRows.length > 0) ? 'not-allowed' : 'pointer',
+                                cursor: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch) ? 'not-allowed' : 'pointer',
                                 fontWeight: '900',
                                 fontSize: '13px',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '8px',
-                                boxShadow: (savingAssignment || missingAmountRows.length > 0) ? 'none' : '0 4px 14px rgba(16, 185, 129, 0.4)'
+                                boxShadow: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch) ? 'none' : '0 4px 14px rgba(16, 185, 129, 0.4)'
                             }}
                         >
                             <Save size={16} />
