@@ -340,7 +340,7 @@ const DriverPortal = () => {
             if (isIos) {
                 setShowIosInstallModal(true);
             } else {
-                alert('📱 App Install karne ke liye: Chrome browser ke 3 dots (⋮) par click karein aur "Install App" ya "Add to Home screen" chunein.');
+                alert('To install the app: tap the Chrome menu (⋮) and choose "Install App" or "Add to Home screen".');
             }
         }
     };
@@ -1358,42 +1358,6 @@ const DriverPortal = () => {
                             </div>
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-                                {/* Language Switcher Pill */}
-                                <div style={{
-                                    background: 'rgba(255,255,255,0.06)',
-                                    borderRadius: '10px',
-                                    padding: '3px',
-                                    display: 'flex',
-                                    border: '1px solid rgba(255,255,255,0.1)'
-                                }}>
-                                    <button
-                                        onClick={() => setLanguage('en')}
-                                        style={{
-                                            padding: '4px 8px',
-                                            borderRadius: '7px',
-                                            fontSize: '11px',
-                                            fontWeight: '800',
-                                            background: language === 'en' ? 'var(--primary)' : 'transparent',
-                                            color: language === 'en' ? '#090d16' : 'rgba(255,255,255,0.7)',
-                                            border: 'none',
-                                            cursor: 'pointer'
-                                        }}
-                                    >EN</button>
-                                    <button
-                                        onClick={() => setLanguage('hi')}
-                                        style={{
-                                            padding: '4px 8px',
-                                            borderRadius: '7px',
-                                            fontSize: '11px',
-                                            fontWeight: '800',
-                                            background: language === 'hi' ? 'var(--primary)' : 'transparent',
-                                            color: language === 'hi' ? '#090d16' : 'rgba(255,255,255,0.7)',
-                                            border: 'none',
-                                            cursor: 'pointer'
-                                        }}
-                                    >हिन्दी</button>
-                                </div>
-
                                 {/* Security Password Change */}
                                 <button
                                     onClick={() => setShowPasswordSection(true)}

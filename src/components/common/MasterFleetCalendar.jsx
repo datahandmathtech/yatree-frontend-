@@ -868,33 +868,28 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
         return null;
     }, [selectedCellData, sortedSlotDuties, selectedPackageDuties, clickedDateStr, clickedCarLast4]);
 
-    const dayUniqueDrivers = useMemo(() => {
-        if (!isDayDutiesTableView) return [];
+    const packageDriversList = useMemo(() => {
+        const sourceList = isPackageView
+            ? selectedPackageDuties
+            : (isDayDutiesTableView ? sortedSlotDuties : (matchingCellDuty ? [matchingCellDuty] : []));
         const map = new Map();
-        sortedSlotDuties.forEach(d => {
+        (sourceList || []).forEach(d => {
             const name = (d.driver?.name || d.customDriverName || '').trim();
             if (!name) return;
             const phone = d.driver?.mobile || d.driver?.phone || d.driverMobile || '';
             if (!map.has(name)) map.set(name, phone);
+            else if (!map.get(name) && phone) map.set(name, phone);
         });
         return Array.from(map.entries()).map(([name, phone]) => ({ name, phone }));
-    }, [isDayDutiesTableView, sortedSlotDuties]);
+    }, [isPackageView, isDayDutiesTableView, selectedPackageDuties, sortedSlotDuties, matchingCellDuty]);
 
-    const packageDriverName = isDayDutiesTableView
-        ? (dayUniqueDrivers.length > 0
-            ? dayUniqueDrivers.map(d => d.name).join(', ')
-            : (selectedCellData?.vehicle?.currentDriver?.name || 'Not Assigned'))
-        : (matchingCellDuty?.driver?.name ||
-            matchingCellDuty?.customDriverName ||
-            selectedCellData?.vehicle?.currentDriver?.name ||
-            'Fleet Driver');
+    const packageDriverName = packageDriversList.length > 0
+        ? packageDriversList.map(d => d.name).join(', ')
+        : (selectedCellData?.vehicle?.currentDriver?.name || (isDayDutiesTableView ? 'Not Assigned' : 'Fleet Driver'));
 
-    const packageDriverPhone = isDayDutiesTableView
-        ? (dayUniqueDrivers.length === 1 ? dayUniqueDrivers[0].phone : '')
-        : (matchingCellDuty?.driver?.mobile ||
-            matchingCellDuty?.driver?.phone ||
-            matchingCellDuty?.driverMobile ||
-            (matchingCellDuty ? '' : (selectedCellData?.vehicle?.currentDriver?.mobile || '')));
+    const packageDriverPhone = packageDriversList.length === 1
+        ? packageDriversList[0].phone
+        : (packageDriversList.length === 0 && !matchingCellDuty ? (selectedCellData?.vehicle?.currentDriver?.mobile || '') : '');
 
     const packageBookingId = isPackageView
         ? (selectedPackageDuties.find(d => d.bookingId)?.bookingId || selectedCellData?.slot?.duties?.[0]?.bookingId)
@@ -2150,9 +2145,20 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                                 <div style={{ width: '1px', height: '28px', background: 'rgba(255, 255, 255, 0.1)' }} />
 
                                                 <div>
-                                                    <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>Assigned Driver</div>
-                                                    <div style={{ fontSize: '15px', fontWeight: '900', color: '#fbbf24' }}>
-                                                        👨‍✈️ {packageDriverName} {packageDriverPhone && <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 'normal' }}>({packageDriverPhone})</span>}
+                                                    <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>
+                                                        Assigned Driver{packageDriversList.length > 1 ? 's' : ''}
+                                                    </div>
+                                                    <div style={{ fontSize: '15px', fontWeight: '900', color: '#fbbf24', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                                                        {packageDriversList.length > 0 ? packageDriversList.map((drv, i) => (
+                                                            <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                                👨‍✈️ {drv.name} {drv.phone && <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 'normal' }}>({drv.phone})</span>}
+                                                                {i < packageDriversList.length - 1 && <span style={{ color: '#64748b', marginLeft: '4px' }}>•</span>}
+                                                            </span>
+                                                        )) : (
+                                                            <span>
+                                                                👨‍✈️ {packageDriverName} {packageDriverPhone && <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 'normal' }}>({packageDriverPhone})</span>}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </div>
 

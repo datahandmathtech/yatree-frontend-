@@ -66,8 +66,8 @@ export default function LiveDRSExcelView({
     initialFilterDate,
     onConsumedInitialDate
 }) {
-    // Mode: 'month' (Full Month Sheet), 'single' (Single Date Sheet), 'range' (Date Range Sheet)
-    const [filterMode, setFilterMode] = useState('month');
+    // Mode: 'single' (Single Date Sheet by default on entry), 'month' (Full Month Sheet), 'range' (Date Range Sheet)
+    const [filterMode, setFilterMode] = useState('single');
     const [viewingDutySlip, setViewingDutySlip] = useState(null);
 
     // Helper to check if a vehicle is already assigned on a target date to another duty
@@ -445,14 +445,28 @@ export default function LiveDRSExcelView({
         });
     }, [filteredDuties]);
 
-    // Overall month statistics
+    // Overall filter/month statistics (broken down by Own Fleet vs Outside Car)
     const monthStats = useMemo(() => {
         let totalRevenue = 0;
-        let totalRides = filteredDuties.length;
+        let ownRevenue = 0;
+        let outsideRevenue = 0;
+        let ownRides = 0;
+        let outsideRides = 0;
+        const totalRides = filteredDuties.length;
+
         filteredDuties.forEach(d => {
-            totalRevenue += Number(d.revenue || 0);
+            const rev = Number(d.revenue || 0);
+            const isOutside = Boolean(d.isOutsideCar || d.vendorName || d.ownerName || d.vehicle?.isOutsideCar || d.vehicle?.ownerName);
+            totalRevenue += rev;
+            if (isOutside) {
+                outsideRevenue += rev;
+                outsideRides += 1;
+            } else {
+                ownRevenue += rev;
+                ownRides += 1;
+            }
         });
-        return { totalRevenue, totalRides };
+        return { totalRevenue, ownRevenue, outsideRevenue, ownRides, outsideRides, totalRides };
     }, [filteredDuties]);
 
     // Map each booking / guest package to its first and last date (for C/Out column & cross-month visibility)
@@ -937,8 +951,40 @@ export default function LiveDRSExcelView({
                         )}
                     </div>
 
-                    {/* Right: Clean Month Stats Pill */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    {/* Right: Clean Breakdown Stats Pills (Own Fleet + Outside Car + Total Fare) */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            background: 'rgba(56, 189, 248, 0.08)',
+                            border: '1px solid rgba(56, 189, 248, 0.25)',
+                            padding: '7px 12px',
+                            borderRadius: '10px'
+                        }}>
+                            <span style={{ fontSize: '11.5px', color: '#93c5fd', fontWeight: '700' }}>
+                                Own Car ({monthStats.ownRides}):
+                            </span>
+                            <span style={{ fontSize: '14px', color: '#38bdf8', fontWeight: '900' }}>
+                                ₹{monthStats.ownRevenue.toLocaleString('en-IN')}
+                            </span>
+                        </div>
+                        <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            background: 'rgba(192, 132, 252, 0.08)',
+                            border: '1px solid rgba(192, 132, 252, 0.25)',
+                            padding: '7px 12px',
+                            borderRadius: '10px'
+                        }}>
+                            <span style={{ fontSize: '11.5px', color: '#d8b4fe', fontWeight: '700' }}>
+                                Outside Car ({monthStats.outsideRides}):
+                            </span>
+                            <span style={{ fontSize: '14px', color: '#c084fc', fontWeight: '900' }}>
+                                ₹{monthStats.outsideRevenue.toLocaleString('en-IN')}
+                            </span>
+                        </div>
                         <div style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -948,7 +994,7 @@ export default function LiveDRSExcelView({
                             padding: '7px 16px',
                             borderRadius: '10px'
                         }}>
-                            <span style={{ fontSize: '12px', color: 'rgba(255,255,255,0.7)', fontWeight: '700' }}>
+                            <span style={{ fontSize: '12px', color: 'rgba(255,255,255,0.75)', fontWeight: '700' }}>
                                 {monthStats.totalRides} Duties • Total Fare:
                             </span>
                             <span style={{ fontSize: '15px', color: '#34d399', fontWeight: '900' }}>
@@ -1358,47 +1404,14 @@ export default function LiveDRSExcelView({
                                                         {duty.hotel || '—'}
                                                     </td>
 
-                                                    {/* Guest Name + Duty Slip Eye */}
+                                                    {/* Guest Name */}
                                                     <td style={{
                                                         padding: '10px 12px',
                                                         color: 'white',
                                                         fontWeight: '800',
                                                         borderRight: '1px solid rgba(255,255,255,0.06)'
                                                     }}>
-                                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                                                            <span>{duty.clientName}</span>
-                                                            {(duty.dutySlip?.status === 'Opened' || duty.dutySlip?.status === 'Closed') && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        setViewingDutySlip(duty);
-                                                                    }}
-                                                                    title={duty.dutySlip?.status === 'Closed'
-                                                                        ? `Duty Slip Completed (${duty.dutySlip?.totalKm || 0} KM${Number(duty.dutySlip?.extraKm) > 0 ? ` + ${duty.dutySlip.extraKm} Extra KM` : ''}) — Click to View Photos, Sign & Add Extra KM`
-                                                                        : `Duty Slip Opened (Open KM: ${duty.dutySlip?.openingKm ?? '—'}) — Click to View Live`}
-                                                                    style={{
-                                                                        padding: '3px 7px',
-                                                                        background: duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.22)' : 'rgba(245, 158, 11, 0.22)',
-                                                                        border: `1px solid ${duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.55)' : 'rgba(245, 158, 11, 0.55)'}`,
-                                                                        borderRadius: '6px',
-                                                                        color: duty.dutySlip?.status === 'Closed' ? '#34d399' : '#fbbf24',
-                                                                        cursor: 'pointer',
-                                                                        display: 'inline-flex',
-                                                                        alignItems: 'center',
-                                                                        gap: '4px',
-                                                                        fontSize: '10px',
-                                                                        fontWeight: '900',
-                                                                        flexShrink: 0
-                                                                    }}
-                                                                >
-                                                                    <Eye size={13} />
-                                                                    {duty.dutySlip?.status === 'Closed'
-                                                                        ? `${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0}km`
-                                                                        : 'Live'}
-                                                                </button>
-                                                            )}
-                                                        </div>
+                                                        {duty.clientName}
                                                     </td>
 
                                                     {/* Guest Mobile */}
@@ -1632,7 +1645,9 @@ export default function LiveDRSExcelView({
                                                                     }}
                                                                 >
                                                                     <Eye size={13} />
-                                                                    {duty.dutySlip?.status === 'Closed' ? 'Slip' : 'Live'}
+                                                                    {duty.dutySlip?.status === 'Closed'
+                                                                        ? `${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0}km`
+                                                                        : 'Live'}
                                                                 </button>
                                                             )}
                                                             <button

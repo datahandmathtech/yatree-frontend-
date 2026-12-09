@@ -106,6 +106,9 @@ const ParkingPage = () => {
     const [pendingEntries, setPendingEntries] = useState([]);
     const [rejectedEntries, setRejectedEntries] = useState([]);
     const [showRejected, setShowRejected] = useState(false);
+    const [selectedRejectedIds, setSelectedRejectedIds] = useState([]);
+    const [selectedApprovedIds, setSelectedApprovedIds] = useState([]);
+    const [bulkProcessing, setBulkProcessing] = useState(false);
     const [activeTab, setActiveTab] = useState('parking');
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);
@@ -370,12 +373,80 @@ const ParkingPage = () => {
                 { status },
                 { headers: { Authorization: `Bearer ${userInfo.token}` } }
             );
+            setSelectedRejectedIds(prev => prev.filter(id => id !== expenseId));
             fetchPendingEntries();
             fetchRejectedEntries();
             fetchEntries();
         } catch (err) {
             console.error(err);
             alert('Error processing request');
+        }
+    };
+
+    const handleBulkRejectedAction = async (targetList, status) => {
+        const selected = targetList.filter(item => selectedRejectedIds.includes(item._id));
+        if (selected.length === 0) return;
+
+        const actionLabel = status === 'deleted'
+            ? `Permanently delete ${selected.length} selected rejected parking entries? This action cannot be undone.`
+            : `Re-approve ${selected.length} selected parking entries?`;
+        if (!window.confirm(actionLabel)) return;
+
+        try {
+            setBulkProcessing(true);
+            const userInfoStr = localStorage.getItem('userInfo');
+            const userInfo = userInfoStr ? JSON.parse(userInfoStr) : null;
+            if (!userInfo?.token) return;
+
+            for (let i = 0; i < selected.length; i += 5) {
+                const batch = selected.slice(i, i + 5);
+                await Promise.all(
+                    batch.map(item =>
+                        axios.patch(
+                            `/api/admin/attendance/${item.attendanceId}/expense/${item._id}`,
+                            { status },
+                            { headers: { Authorization: `Bearer ${userInfo.token}` } }
+                        )
+                    )
+                );
+            }
+            setSelectedRejectedIds([]);
+            await Promise.all([fetchPendingEntries(), fetchRejectedEntries(), fetchEntries()]);
+        } catch (err) {
+            console.error(err);
+            alert('Error processing bulk action');
+        } finally {
+            setBulkProcessing(false);
+        }
+    };
+
+    const handleBulkDeleteApproved = async () => {
+        if (selectedApprovedIds.length === 0) return;
+        if (!window.confirm(`Are you sure you want to permanently delete ${selectedApprovedIds.length} selected parking entries?`)) return;
+
+        try {
+            setBulkProcessing(true);
+            const userInfoStr = localStorage.getItem('userInfo');
+            const userInfo = userInfoStr ? JSON.parse(userInfoStr) : null;
+            if (!userInfo?.token) return;
+
+            for (let i = 0; i < selectedApprovedIds.length; i += 5) {
+                const batch = selectedApprovedIds.slice(i, i + 5);
+                await Promise.all(
+                    batch.map(id =>
+                        axios.delete(`/api/admin/parking/${id}`, {
+                            headers: { Authorization: `Bearer ${userInfo.token}` }
+                        })
+                    )
+                );
+            }
+            setSelectedApprovedIds([]);
+            await fetchEntries();
+        } catch (err) {
+            console.error(err);
+            alert('Error deleting selected entries');
+        } finally {
+            setBulkProcessing(false);
         }
     };
 
@@ -951,14 +1022,94 @@ const ParkingPage = () => {
                             <h3 style={{ color: 'white', fontWeight: '800', margin: '0 0 8px' }}>No Rejected Parking</h3>
                             <p style={{ color: 'rgba(255,255,255,0.35)', fontSize: '14px', margin: 0 }}>All parking requests have been approved or are pending review</p>
                         </div>
-                    ) : (
+                    ) : (() => {
+                        const visibleRejected = rejectedEntries.filter(e => e.type === 'parking');
+                        const allSelected = visibleRejected.length > 0 && visibleRejected.every(e => selectedRejectedIds.includes(e._id));
+                        return (
                         <>
+                            {/* Bulk Action Bar */}
+                            <div style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: '12px',
+                                padding: '12px 18px',
+                                marginBottom: '18px',
+                                borderRadius: '14px',
+                                background: 'rgba(15, 23, 42, 0.85)',
+                                border: '1px solid rgba(255,255,255,0.1)'
+                            }}>
+                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', cursor: 'pointer', color: '#e2e8f0', fontSize: '13px', fontWeight: '800', userSelect: 'none' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={allSelected}
+                                        onChange={() => {
+                                            if (allSelected) {
+                                                setSelectedRejectedIds([]);
+                                            } else {
+                                                setSelectedRejectedIds(visibleRejected.map(e => e._id));
+                                            }
+                                        }}
+                                        style={{ width: '17px', height: '17px', accentColor: '#f43f5e', cursor: 'pointer' }}
+                                    />
+                                    <span>
+                                        Select All ({visibleRejected.length})
+                                        {selectedRejectedIds.length > 0 && (
+                                            <span style={{ color: '#fbbf24', marginLeft: '8px' }}>• {selectedRejectedIds.length} selected</span>
+                                        )}
+                                    </span>
+                                </label>
+
+                                {selectedRejectedIds.length > 0 && (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                                        <button
+                                            type="button"
+                                            disabled={bulkProcessing}
+                                            onClick={() => handleBulkRejectedAction(visibleRejected, 'approved')}
+                                            style={{
+                                                padding: '8px 14px',
+                                                borderRadius: '10px',
+                                                background: 'linear-gradient(135deg, #10b981, #059669)',
+                                                color: '#ffffff',
+                                                border: 'none',
+                                                fontSize: '12px',
+                                                fontWeight: '800',
+                                                cursor: bulkProcessing ? 'not-allowed' : 'pointer',
+                                                opacity: bulkProcessing ? 0.6 : 1
+                                            }}
+                                        >
+                                            {bulkProcessing ? 'Processing...' : `✓ Re-Approve Selected (${selectedRejectedIds.length})`}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={bulkProcessing}
+                                            onClick={() => handleBulkRejectedAction(visibleRejected, 'deleted')}
+                                            style={{
+                                                padding: '8px 14px',
+                                                borderRadius: '10px',
+                                                background: 'rgba(244,63,94,0.18)',
+                                                color: '#fda4af',
+                                                border: '1px solid rgba(244,63,94,0.45)',
+                                                fontSize: '12px',
+                                                fontWeight: '800',
+                                                cursor: bulkProcessing ? 'not-allowed' : 'pointer',
+                                                opacity: bulkProcessing ? 0.6 : 1
+                                            }}
+                                        >
+                                            {bulkProcessing ? 'Deleting...' : `🗑 Delete Selected Forever (${selectedRejectedIds.length})`}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '16px' }}>
-                                {rejectedEntries.filter(e => e.type === 'parking').map((entry) => {
+                                {visibleRejected.map((entry) => {
                                     const typeLabel = 'Parking';
                                     const typeColor = '#818cf8';
                                     const typeBg = 'rgba(129,140,248,0.1)';
                                     const typeBorder = 'rgba(129,140,248,0.2)';
+                                    const isSelected = selectedRejectedIds.includes(entry._id);
                                     return (
                                         <motion.div
                                             key={entry._id}
@@ -966,8 +1117,10 @@ const ParkingPage = () => {
                                             animate={{ opacity: 1, scale: 1 }}
                                             whileHover={{ y: -4, boxShadow: '0 12px 40px rgba(244,63,94,0.15)' }}
                                             style={{
-                                                border: '1px solid rgba(244,63,94,0.15)',
-                                                background: 'linear-gradient(145deg, rgba(244,63,94,0.05), rgba(15,23,42,0.7))',
+                                                border: isSelected ? '1.5px solid #f43f5e' : '1px solid rgba(244,63,94,0.15)',
+                                                background: isSelected
+                                                    ? 'linear-gradient(145deg, rgba(244,63,94,0.12), rgba(15,23,42,0.8))'
+                                                    : 'linear-gradient(145deg, rgba(244,63,94,0.05), rgba(15,23,42,0.7))',
                                                 borderRadius: '20px',
                                                 overflow: 'hidden',
                                                 transition: 'box-shadow 0.3s'
@@ -977,7 +1130,7 @@ const ParkingPage = () => {
                                             <div style={{ height: '3px', background: 'linear-gradient(90deg, #f43f5e 0%, var(--primary) 50%, transparent 100%)' }} />
 
                                             <div style={{ padding: '20px' }}>
-                                                {/* Header: Photo + Amount + Badges */}
+                                                {/* Header: Photo + Amount + Badges + Checkbox */}
                                                 <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-start', marginBottom: '16px' }}>
                                                     {/* Slip Photo */}
                                                     {entry.slipPhoto ? (
@@ -1001,8 +1154,23 @@ const ParkingPage = () => {
 
                                                     {/* Amount + Badges */}
                                                     <div style={{ flex: 1, minWidth: 0 }}>
-                                                        <div style={{ color: '#cbd5e1', fontWeight: '900', fontSize: '24px', letterSpacing: '-0.5px', lineHeight: 1, marginBottom: '8px' }}>
-                                                            ₹{(Number(entry.amount) || 0).toLocaleString()}
+                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                                                            <div style={{ color: '#cbd5e1', fontWeight: '900', fontSize: '24px', letterSpacing: '-0.5px', lineHeight: 1 }}>
+                                                                ₹{(Number(entry.amount) || 0).toLocaleString()}
+                                                            </div>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={isSelected}
+                                                                onChange={() => {
+                                                                    setSelectedRejectedIds(prev => (
+                                                                        prev.includes(entry._id)
+                                                                            ? prev.filter(id => id !== entry._id)
+                                                                            : [...prev, entry._id]
+                                                                    ));
+                                                                }}
+                                                                title="Select for bulk delete or re-approve"
+                                                                style={{ width: '18px', height: '18px', accentColor: '#f43f5e', cursor: 'pointer', flexShrink: 0 }}
+                                                            />
                                                         </div>
                                                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                                                             <span style={{ background: 'rgba(244,63,94,0.12)', color: '#f43f5e', padding: '3px 9px', borderRadius: '8px', fontSize: '9px', fontWeight: '900', textTransform: 'uppercase', border: '1px solid rgba(244,63,94,0.22)', letterSpacing: '0.5px', whiteSpace: 'nowrap' }}>✕ REJECTED</span>
@@ -1095,7 +1263,8 @@ const ParkingPage = () => {
                                 })}
                             </div>
                         </>
-                    )}
+                        );
+                    })()}
                 </motion.div>
             )}
 
@@ -1151,10 +1320,53 @@ const ParkingPage = () => {
                             </div>
                         ) : (
                             <>
+                                {selectedApprovedIds.length > 0 && (
+                                    <div style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        padding: '10px 20px',
+                                        background: 'rgba(244,63,94,0.1)',
+                                        borderBottom: '1px solid rgba(244,63,94,0.25)'
+                                    }}>
+                                        <span style={{ color: '#fda4af', fontSize: '13px', fontWeight: '800' }}>
+                                            {selectedApprovedIds.length} parking entry(s) selected
+                                        </span>
+                                        <button
+                                            type="button"
+                                            disabled={bulkProcessing}
+                                            onClick={handleBulkDeleteApproved}
+                                            style={{
+                                                padding: '7px 14px',
+                                                borderRadius: '8px',
+                                                background: 'rgba(244,63,94,0.2)',
+                                                border: '1px solid rgba(244,63,94,0.45)',
+                                                color: '#fda4af',
+                                                fontSize: '12px',
+                                                fontWeight: '800',
+                                                cursor: bulkProcessing ? 'not-allowed' : 'pointer'
+                                            }}
+                                        >
+                                            {bulkProcessing ? 'Deleting...' : `🗑 Delete Selected (${selectedApprovedIds.length})`}
+                                        </button>
+                                    </div>
+                                )}
                                 <div className="hide-mobile" style={{ overflowX: 'auto' }}>
                                     <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '0 8px', minWidth: '900px' }}>
                                         <thead>
                                             <tr style={{ textAlign: 'left' }}>
+                                                <th style={{ padding: '15px 12px 15px 20px', width: '40px' }}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={filteredEntries.length > 0 && filteredEntries.every(e => selectedApprovedIds.includes(e._id))}
+                                                        onChange={() => {
+                                                            const allChecked = filteredEntries.length > 0 && filteredEntries.every(e => selectedApprovedIds.includes(e._id));
+                                                            setSelectedApprovedIds(allChecked ? [] : filteredEntries.map(e => e._id));
+                                                        }}
+                                                        style={{ width: '16px', height: '16px', accentColor: '#f43f5e', cursor: 'pointer' }}
+                                                        title="Select all visible rows"
+                                                    />
+                                                </th>
                                                 <th style={{ padding: '15px 25px', color: 'var(--text-muted)', fontSize: '10px', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px' }}>Date & Timeline</th>
                                                 <th style={{ padding: '15px 25px', color: 'var(--text-muted)', fontSize: '10px', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px' }}>Car & Driver</th>
                                                 <th style={{ padding: '15px 25px', color: 'var(--text-muted)', fontSize: '10px', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px' }}>Parking Amount</th>
@@ -1164,8 +1376,16 @@ const ParkingPage = () => {
                                         </thead>
                                         <tbody>
                                             {filteredEntries.map((e) => (
-                                                <tr key={e._id} className="glass-card-hover-effect" style={{ background: 'rgba(30,41,59,0.3)', borderRadius: '12px' }}>
-                                                    <td style={{ padding: '15px 25px', borderTopLeftRadius: '12px', borderBottomLeftRadius: '12px' }}>
+                                                <tr key={e._id} className="glass-card-hover-effect" style={{ background: selectedApprovedIds.includes(e._id) ? 'rgba(244,63,94,0.1)' : 'rgba(30,41,59,0.3)', borderRadius: '12px' }}>
+                                                    <td style={{ padding: '15px 12px 15px 20px', borderTopLeftRadius: '12px', borderBottomLeftRadius: '12px' }}>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={selectedApprovedIds.includes(e._id)}
+                                                            onChange={() => setSelectedApprovedIds(prev => prev.includes(e._id) ? prev.filter(id => id !== e._id) : [...prev, e._id])}
+                                                            style={{ width: '16px', height: '16px', accentColor: '#f43f5e', cursor: 'pointer' }}
+                                                        />
+                                                    </td>
+                                                    <td style={{ padding: '15px 25px' }}>
                                                         <div style={{ color: 'white', fontWeight: '800', fontSize: '14px' }}>{formatDateIST(e.date)}</div>
                                                         <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px', fontWeight: '700' }}>SUCCESSFUL ENTRY</div>
                                                     </td>

@@ -224,11 +224,6 @@ const Login = () => {
                         {isLoading ? <div className="spinner"></div> : 'Sign In'}
                     </button>
                 </form>
-
-                <div style={{ marginTop: '30px', display: 'flex', justifyContent: 'center', gap: '20px' }}>
-                    <button onClick={() => setLanguage('en')} style={{ background: 'none', border: 'none', color: language === 'en' ? theme.primary : 'rgba(255,255,255,0.2)', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>English</button>
-                    <button onClick={() => setLanguage('hi')} style={{ background: 'none', border: 'none', color: language === 'hi' ? theme.primary : 'rgba(255,255,255,0.2)', cursor: 'pointer', fontSize: '12px', fontWeight: '700' }}>हिन्दी</button>
-                </div>
             </motion.div>
 
             <style>{`

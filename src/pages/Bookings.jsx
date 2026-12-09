@@ -1747,15 +1747,15 @@ export default function Bookings() {
                                                                        </div>
                                                                    ) : (
                                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                                           <span>👤 {distinctDrivers[0] || 'Driver Assigned'}</span>
+                                                                           <span>👤 {distinctDrivers.length > 0 ? distinctDrivers.join(' + ') : 'Driver Assigned'}</span>
                                                                            <Edit size={11} color="#34d399" />
                                                                        </div>
                                                                    ))}
                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10px', color: hasPendingNotice ? '#fde68a' : (hasMultipleCars ? '#bae6fd' : '#a7f3d0'), fontWeight: '700' }}>
                                                                        {hasPendingNotice ? (
-                                                                           <span>{distinctVehicles.length > 0 ? `🚗 ${distinctVehicles.length} Car${distinctVehicles.length > 1 ? 's' : ''}` : 'Cab Pending'} • {distinctDrivers.length > 0 ? `👤 ${distinctDrivers.length} Driver${distinctDrivers.length > 1 ? 's' : ''}` : 'Driver Pending'}</span>
+                                                                           <span>{distinctVehicles.length > 0 ? `🚗 ${distinctVehicles.length} Car${distinctVehicles.length > 1 ? 's' : ''}` : 'Cab Pending'} • {distinctDrivers.length > 0 ? `👤 ${distinctDrivers.join(' + ')}` : 'Driver Pending'}</span>
                                                                        ) : (hasMultipleCars ? (
-                                                                           <span>{hasMultipleDrivers ? `👥 Multiple Drivers (${distinctDrivers.length})` : (distinctDrivers[0] ? `👤 ${distinctDrivers[0]}` : 'Drivers Assigned')}</span>
+                                                                           <span>{distinctDrivers.length > 0 ? `👥 ${distinctDrivers.join(' + ')}` : 'Drivers Assigned'}</span>
                                                                        ) : (
                                                                            distinctVehicles[0] && <span>🚗 {distinctVehicles[0]}</span>
                                                                        ))}

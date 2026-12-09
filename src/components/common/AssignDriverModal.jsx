@@ -1332,7 +1332,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         if (missingAmountRows.length > 0) {
             const labels = missingAmountRows.slice(0, 6).map(r => `Day ${r.dayNo}`).join(', ');
             const extra = missingAmountRows.length > 6 ? ` (+${missingAmountRows.length - 6} more)` : '';
-            alert(`Amount (₹) fill karna zaroori hai! ${missingAmountRows.length} row(s) me Amount missing hai: ${labels}${extra}.\nHar ek row me Amount (> 0) daalein tabhi Save & Sync to DRS hoga.`);
+            alert(`Amount (₹) is required in all rows! ${missingAmountRows.length} row(s) missing Amount: ${labels}${extra}.\nPlease enter Amount (> 0) in every row before saving & syncing to DRS.`);
             return;
         }
         if (isTotalMismatch) {
@@ -1340,15 +1340,15 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 alert(
                     `Amount limit exceeded!\n\n` +
                     `Booking Agreed Total: ₹${agreedBookingTotal.toLocaleString('en-IN')}\n` +
-                    `Entered Duty Total: ₹${assignedRowsTotal.toLocaleString('en-IN')} (₹${amountDifference.toLocaleString('en-IN')} zyada)\n\n` +
-                    `Total jitna booking me decide hua hai (₹${agreedBookingTotal.toLocaleString('en-IN')}) utna hi hona chahiye. Package badhana hai toh pehle Lead/Booking me total update karein.`
+                    `Entered Duty Total: ₹${assignedRowsTotal.toLocaleString('en-IN')} (₹${amountDifference.toLocaleString('en-IN')} over limit)\n\n` +
+                    `Assigned total cannot exceed Booking Total (₹${agreedBookingTotal.toLocaleString('en-IN')}). To increase the package price, update the Lead/Booking total first.`
                 );
             } else {
                 alert(
                     `Total amount mismatch!\n\n` +
                     `Booking Agreed Total: ₹${agreedBookingTotal.toLocaleString('en-IN')}\n` +
-                    `Entered Duty Total: ₹${assignedRowsTotal.toLocaleString('en-IN')} (₹${Math.abs(amountDifference).toLocaleString('en-IN')} kam)\n\n` +
-                    `Sabhi rows ka total exact ₹${agreedBookingTotal.toLocaleString('en-IN')} hona chahiye.`
+                    `Entered Duty Total: ₹${assignedRowsTotal.toLocaleString('en-IN')} (₹${Math.abs(amountDifference).toLocaleString('en-IN')} short)\n\n` +
+                    `All assigned rows must match the exact Booking Total of ₹${agreedBookingTotal.toLocaleString('en-IN')}.`
                 );
             }
             return;
@@ -2392,7 +2392,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                 fontWeight: '800'
                             }}>
                                 <AlertTriangle size={14} color="#f87171" />
-                                {missingAmountRows.length} row(s) missing Amount (₹) — Har row me Amount fill karein
+                                {missingAmountRows.length} row(s) missing Amount (₹) — Enter Amount in every row
                             </span>
                         )}
                         {isTotalMismatch && (
@@ -2410,8 +2410,8 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                             }}>
                                 <AlertTriangle size={14} color={amountDifference > 0 ? '#f87171' : '#fbbf24'} />
                                 {amountDifference > 0
-                                    ? `₹${amountDifference.toLocaleString('en-IN')} zyada hai! Max Booking Total ₹${agreedBookingTotal.toLocaleString('en-IN')} hi hona chahiye`
-                                    : `₹${Math.abs(amountDifference).toLocaleString('en-IN')} baaki hai (Total exact ₹${agreedBookingTotal.toLocaleString('en-IN')} karein)`}
+                                    ? `₹${amountDifference.toLocaleString('en-IN')} over limit! Max Booking Total is ₹${agreedBookingTotal.toLocaleString('en-IN')}`
+                                    : `₹${Math.abs(amountDifference).toLocaleString('en-IN')} remaining (Match exact total ₹${agreedBookingTotal.toLocaleString('en-IN')})`}
                             </span>
                         )}
                     </div>
