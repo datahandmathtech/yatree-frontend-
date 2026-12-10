@@ -579,38 +579,47 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
 
     const findMatchingOutsideVendor = (inputPlate) => {
         if (!inputPlate) return null;
-        const clean = inputPlate.replace(/[\s-]/g, '').toUpperCase();
-        if (!clean) return null;
+        const clean = String(inputPlate).split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+        if (!clean || clean.length < 4) return null;
 
-        const matchedOut = (outsideVehiclesList || []).find(v => {
-            const vPlate = (v.carNumber || v.plateNumber || '').replace(/[\s-]/g, '').toUpperCase();
-            return vPlate && (vPlate === clean || clean.includes(vPlate) || vPlate.includes(clean));
+        const isRealVendor = (name) => {
+            const s = String(name || '').trim();
+            return Boolean(s && !/^(outside\s*vendor|outside|other)$/i.test(s));
+        };
+
+        const candidates = [];
+        (outsideVehiclesList || []).forEach(v => {
+            const vPlate = String(v.carNumber || v.plateNumber || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+            const owner = String(v.ownerName || v.vendorName || '').trim();
+            if (vPlate === clean && isRealVendor(owner)) {
+                candidates.push({
+                    ownerName: owner,
+                    driverName: v.driverName || v.driver?.name || '',
+                    driverPhone: v.driverPhone || v.driver?.mobile || '',
+                    vehicleType: v.carType || v.model || '',
+                    _ts: new Date(v.createdAt || v.updatedAt || 0).getTime() || 0
+                });
+            }
         });
-        if (matchedOut) {
-            return {
-                ownerName: matchedOut.ownerName || matchedOut.vendorName || '',
-                buyAmount: matchedOut.buyAmount || matchedOut.dailyRate || matchedOut.payout || '',
-                driverName: matchedOut.driverName || matchedOut.driver?.name || '',
-                driverPhone: matchedOut.driverPhone || matchedOut.driver?.mobile || '',
-                vehicleType: matchedOut.carType || matchedOut.model || ''
-            };
-        }
 
-        const matchedFleet = (vehiclesList || []).find(v => {
-            const vPlate = (v.carNumber || v.plateNumber || '').replace(/[\s-]/g, '').toUpperCase();
-            return vPlate && (vPlate === clean || clean.includes(vPlate) || vPlate.includes(clean)) && v.ownerName;
+        (vehiclesList || []).forEach(v => {
+            if (!v.ownerName) return;
+            const vPlate = String(v.carNumber || v.plateNumber || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+            const owner = String(v.ownerName || '').trim();
+            if (vPlate === clean && isRealVendor(owner)) {
+                candidates.push({
+                    ownerName: owner,
+                    driverName: v.driverName || '',
+                    driverPhone: v.driverPhone || '',
+                    vehicleType: v.carType || v.model || '',
+                    _ts: new Date(v.updatedAt || v.createdAt || 0).getTime() || 0
+                });
+            }
         });
-        if (matchedFleet) {
-            return {
-                ownerName: matchedFleet.ownerName || '',
-                buyAmount: matchedFleet.buyAmount || '',
-                driverName: matchedFleet.driverName || '',
-                driverPhone: matchedFleet.driverPhone || '',
-                vehicleType: matchedFleet.carType || matchedFleet.model || ''
-            };
-        }
 
-        return null;
+        if (candidates.length === 0) return null;
+        candidates.sort((a, b) => b._ts - a._ts);
+        return candidates[0];
     };
 
     const initAssignmentItinerary = (currentVehicles = vehiclesList, currentDrivers = driversList, activeBooking = booking) => {
@@ -2006,7 +2015,6 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                                                     vehicleNumber: val,
                                                                     isOutsideCar: true,
                                                                     ownerName: matchOut?.ownerName || d.ownerName,
-                                                                    buyAmount: matchOut?.buyAmount || d.buyAmount,
                                                                     driverName: matchOut?.driverName || d.driverName,
                                                                     vehicleType: matchOut?.vehicleType || d.vehicleType
                                                                 };

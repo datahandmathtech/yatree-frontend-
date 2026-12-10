@@ -129,49 +129,54 @@ export default function LiveDRSExcelView({
     // Lookup matching vendor and driver from known outside cars and duties
     const findMatchingVendorAndDriver = (carNoInput) => {
         if (!carNoInput) return null;
-        const normTarget = String(carNoInput).replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-        if (!normTarget) return null;
+        const normTarget = String(carNoInput).split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+        if (!normTarget || normTarget.length < 4) return null;
 
-        // 1. Check outsideVehicles
-        const matchedOutVeh = (outsideVehicles || []).find(v => {
+        const isRealVendor = (name) => {
+            const s = String(name || '').trim();
+            return Boolean(s && !/^(outside\s*vendor|outside|other)$/i.test(s));
+        };
+
+        const candidates = [];
+        (duties || []).forEach(d => {
+            const dPlate = String(d.customCarNumber || d.vehicle?.carNumber || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+            const vName = String(d.vendorName || d.ownerName || '').trim();
+            if (dPlate === normTarget && isRealVendor(vName)) {
+                candidates.push({
+                    vendorName: vName,
+                    driverName: d.customDriverName || (d.driver?.name || ''),
+                    _ts: new Date(d.date || d.updatedAt || d.createdAt || 0).getTime() || 0
+                });
+            }
+        });
+
+        (outsideVehicles || []).forEach(v => {
             const vPlate = String(v.carNumber || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-            return vPlate && vPlate === normTarget;
+            const vName = String(v.ownerName || v.vendorName || '').trim();
+            if (vPlate === normTarget && isRealVendor(vName)) {
+                candidates.push({
+                    vendorName: vName,
+                    driverName: v.driverName || '',
+                    _ts: new Date(v.createdAt || v.updatedAt || 0).getTime() || 0
+                });
+            }
         });
-        if (matchedOutVeh && (matchedOutVeh.ownerName || matchedOutVeh.driverName)) {
-            return {
-                vendorName: matchedOutVeh.ownerName || '',
-                driverName: matchedOutVeh.driverName || '',
-                buyAmount: matchedOutVeh.buyAmount || ''
-            };
-        }
 
-        // 2. Check previous duties with this car
-        const matchedDuty = (duties || []).find(d => {
-            const dPlate = String(d.customCarNumber || d.vehicle?.carNumber || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-            return dPlate && dPlate === normTarget && (d.vendorName || d.ownerName);
-        });
-        if (matchedDuty) {
-            return {
-                vendorName: matchedDuty.vendorName || matchedDuty.ownerName || '',
-                driverName: matchedDuty.customDriverName || (matchedDuty.driver?.name || ''),
-                buyAmount: matchedDuty.vendorPayout || ''
-            };
-        }
-
-        // 3. Check all vehicles
-        const matchedVeh = (vehicles || []).find(v => {
+        (vehicles || []).forEach(v => {
             const vPlate = String(v.carNumber || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-            return vPlate && vPlate === normTarget && v.ownerName;
+            const vName = String(v.ownerName || '').trim();
+            if (vPlate === normTarget && isRealVendor(vName)) {
+                candidates.push({
+                    vendorName: vName,
+                    driverName: v.driverName || '',
+                    _ts: new Date(v.updatedAt || v.createdAt || 0).getTime() || 0
+                });
+            }
         });
-        if (matchedVeh) {
-            return {
-                vendorName: matchedVeh.ownerName || '',
-                driverName: matchedVeh.driverName || '',
-                buyAmount: matchedVeh.buyAmount || ''
-            };
-        }
 
-        return null;
+        if (candidates.length === 0) return null;
+        candidates.sort((a, b) => b._ts - a._ts);
+        return candidates[0];
     };
 
     // Lookup matching vendor when driver is entered or selected
@@ -1123,7 +1128,7 @@ export default function LiveDRSExcelView({
                                             const carNo = duty.vehicle?.carNumber || duty.customCarNumber || '';
                                             const carLabel = duty.vehicle?.model || duty.vehicle?.type || duty.carType || 'Car';
                                             const driverName = duty.driver?.name || duty.customDriverName || '';
-                                            const driverPhone = duty.driver?.mobile || duty.driver?.phone || '';
+                                            const driverPhone = duty.driver?.mobile || duty.driver?.phone || duty.driverMobile || '';
                                             const crossMonthInfo = getDutyCrossMonthInfo(duty);
                                             const rowSerial = isSearchActive
                                                 ? groupedByDate.slice(0, groupIdx).reduce((acc, g) => acc + g.duties.length, 0) + idx + 1
@@ -1248,7 +1253,6 @@ export default function LiveDRSExcelView({
                                                                                     vehicleId: '',
                                                                                     isOutsideCar: true,
                                                                                     ...(matched?.vendorName && !prev.vendorName ? { vendorName: matched.vendorName } : {}),
-                                                                                    ...(matched?.buyAmount && !prev.vendorPayout ? { vendorPayout: matched.buyAmount } : {}),
                                                                                     ...(matched?.driverName && !prev.customDriverName ? { customDriverName: matched.driverName } : {})
                                                                                 }));
                                                                             }}

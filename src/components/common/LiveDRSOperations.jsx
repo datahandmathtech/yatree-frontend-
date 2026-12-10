@@ -123,6 +123,20 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
     const [collectMarkFullPaid, setCollectMarkFullPaid] = useState(false);
     const [collectingPayment, setCollectingPayment] = useState(false);
 
+    const createEmptyDirectVehicle = (overrides = {}) => ({
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        carType: 'Sedan',
+        driver: '',
+        customDriverName: '',
+        driverMobile: '',
+        vehicle: '',
+        customCarNumber: '',
+        vendorName: '',
+        vendorPayout: '',
+        isOutsideCar: false,
+        ...overrides
+    });
+
     // Direct Booking Form State
     const initialDirectBookingForm = {
         clientName: '',
@@ -143,7 +157,7 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
         guestRemarks: '',
         createConfirmedBooking: true,
         assignedVehicles: [
-            { id: 1, carType: 'Sedan', driver: '', vehicle: '' }
+            createEmptyDirectVehicle({ id: 1 })
         ]
     };
     const [directForm, setDirectForm] = useState(initialDirectBookingForm);
@@ -206,8 +220,8 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
         setDirectForm(prev => ({
             ...prev,
             assignedVehicles: [
-                ...(prev.assignedVehicles || [{ id: 1, carType: prev.carType || 'Sedan', driver: prev.driver || '', vehicle: prev.vehicle || '' }]),
-                { id: Date.now(), carType: 'Sedan', driver: '', vehicle: '' }
+                ...(prev.assignedVehicles || [createEmptyDirectVehicle({ id: 1, carType: prev.carType || 'Sedan', driver: prev.driver || '', vehicle: prev.vehicle || '' })]),
+                createEmptyDirectVehicle()
             ]
         }));
     };
@@ -217,23 +231,28 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
             const updated = (prev.assignedVehicles || []).filter((_, i) => i !== vIndex);
             return {
                 ...prev,
-                assignedVehicles: updated.length > 0 ? updated : [{ id: 1, carType: 'Sedan', driver: '', vehicle: '' }]
+                assignedVehicles: updated.length > 0 ? updated : [createEmptyDirectVehicle({ id: 1 })]
             };
         });
     };
 
-    const handleUpdateDirectVehicleField = (vIndex, field, value) => {
+    const handlePatchDirectVehicle = (vIndex, fields) => {
         setDirectForm(prev => {
-            const list = [...(prev.assignedVehicles || [{ id: 1, carType: 'Sedan', driver: '', vehicle: '' }])];
-            list[vIndex] = { ...list[vIndex], [field]: value };
+            const list = [...(prev.assignedVehicles || [createEmptyDirectVehicle({ id: 1, carType: prev.carType || 'Sedan', driver: prev.driver || '', vehicle: prev.vehicle || '' })])];
+            const nextRow = { ...list[vIndex], ...fields };
+            list[vIndex] = nextRow;
             const patch = { assignedVehicles: list };
             if (vIndex === 0) {
-                if (field === 'carType') patch.carType = value;
-                if (field === 'driver') patch.driver = value;
-                if (field === 'vehicle') patch.vehicle = value;
+                if ('carType' in fields) patch.carType = nextRow.carType;
+                if ('driver' in fields) patch.driver = nextRow.driver === 'custom' ? '' : nextRow.driver;
+                if ('vehicle' in fields) patch.vehicle = nextRow.vehicle === 'custom' ? '' : nextRow.vehicle;
             }
             return { ...prev, ...patch };
         });
+    };
+
+    const handleUpdateDirectVehicleField = (vIndex, field, value) => {
+        handlePatchDirectVehicle(vIndex, { [field]: value });
     };
     const [editForm, setEditForm] = useState({});
     const [submittingDirect, setSubmittingDirect] = useState(false);
@@ -312,17 +331,24 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
     const fetchAllCompanyBookings = async () => {
         if (!selectedCompany?._id) return;
         try {
-            const [bRes, eRes, evRes, drsAllRes] = await Promise.all([
+            const shouldFetchAllDrs = drsDisplayMode !== 'excel';
+            const requests = [
                 axios.get(`/api/bookings/${selectedCompany._id}`).catch(() => ({ data: [] })),
                 axios.get(`/api/admin/events/${selectedCompany._id}`).catch(() => ({ data: [] })),
-                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&type=event_all`).catch(() => ({ data: { vehicles: [] } })),
-                axios.get(`/api/drs/${selectedCompany._id}?view=all`).catch(() => ({ data: [] }))
-            ]);
+                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&type=event_all`).catch(() => ({ data: { vehicles: [] } }))
+            ];
+            if (shouldFetchAllDrs) {
+                requests.push(axios.get(`/api/drs/${selectedCompany._id}?view=all`).catch(() => ({ data: [] })));
+            }
+            const results = await Promise.all(requests);
+            const [bRes, eRes, evRes, drsAllRes] = results;
             setAllCompanyBookings(Array.isArray(bRes.data) ? bRes.data.filter(b => b && b.bookingStatus !== 'Cancelled' && b.status !== 'Cancelled') : []);
             setAllCompanyEvents(Array.isArray(eRes.data) ? eRes.data : []);
             const evList = Array.isArray(evRes.data) ? evRes.data : (evRes.data?.vehicles || []);
             setAllEventVehicles(evList.filter(v => Boolean(v?.eventId)));
-            setAllCompanyDrsDuties(Array.isArray(drsAllRes.data) ? drsAllRes.data : []);
+            if (shouldFetchAllDrs && drsAllRes) {
+                setAllCompanyDrsDuties(Array.isArray(drsAllRes.data) ? drsAllRes.data : []);
+            }
         } catch (err) {
             console.error('Error fetching bookings/events in Live DRS:', err);
         }
@@ -350,6 +376,9 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
             const { data } = await axios.get(url);
             const fetchedDuties = Array.isArray(data) ? data : [];
             setDuties(fetchedDuties);
+            if (drsDisplayMode === 'excel') {
+                setAllCompanyDrsDuties(fetchedDuties);
+            }
 
             // Compute tab counts
             if (dateTab === 'both') {
@@ -409,75 +438,93 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
         return Array.from(set).sort();
     }, [outsideVehicles, vehicles, duties]);
 
-    // Helper: Find vendor, driver and payout for a given car plate
-    const findMatchingVendorAndDriver = (inputCarNo) => {
-        if (!inputCarNo) return null;
-        const cleanInput = inputCarNo.replace(/[\s-]/g, '').toUpperCase();
-        if (!cleanInput) return null;
-
-        // 1. Search in outside vehicles
-        const matchedOut = (outsideVehicles || []).find(v => {
-            const vPlate = (v.carNumber || v.plateNumber || '').replace(/[\s-]/g, '').toUpperCase();
-            return vPlate && (vPlate === cleanInput || cleanInput.includes(vPlate) || vPlate.includes(cleanInput));
-        });
-        if (matchedOut) {
-            return {
-                vendorName: matchedOut.ownerName || matchedOut.vendorName || '',
-                driverName: matchedOut.driverName || matchedOut.driver?.name || '',
-                driverPhone: matchedOut.driverPhone || matchedOut.driver?.mobile || '',
-                buyAmount: matchedOut.buyAmount || matchedOut.dailyRate || matchedOut.payout || '',
-                carType: matchedOut.carType || matchedOut.model || ''
-            };
-        }
-
-        // 2. Search in all vehicles (in case an outside car was saved in main vehicle collection)
-        const matchedFleet = (vehicles || []).find(v => {
-            const vPlate = (v.carNumber || v.plateNumber || '').replace(/[\s-]/g, '').toUpperCase();
-            return vPlate && (vPlate === cleanInput || cleanInput.includes(vPlate) || vPlate.includes(cleanInput));
-        });
-        if (matchedFleet && (matchedFleet.ownerName || matchedFleet.isOutsideCar)) {
-            return {
-                vendorName: matchedFleet.ownerName || '',
-                driverName: matchedFleet.driverName || matchedFleet.driver?.name || '',
-                driverPhone: matchedFleet.driverPhone || matchedFleet.driver?.mobile || '',
-                buyAmount: matchedFleet.buyAmount || '',
-                carType: matchedFleet.carType || matchedFleet.model || ''
-            };
-        }
-
-        // 3. Search past duties
-        const matchedDuty = (duties || []).find(d => {
-            const dPlate = (d.vehicle?.carNumber || d.customCarNumber || '').replace(/[\s-]/g, '').toUpperCase();
-            return dPlate && (dPlate === cleanInput || cleanInput.includes(dPlate) || dPlate.includes(cleanInput)) && (d.vendorName || d.ownerName);
-        });
-        if (matchedDuty) {
-            return {
-                vendorName: matchedDuty.vendorName || matchedDuty.ownerName || '',
-                driverName: matchedDuty.driver?.name || matchedDuty.customDriverName || '',
-                driverPhone: matchedDuty.driver?.mobile || '',
-                buyAmount: matchedDuty.vendorPayout || '',
-                carType: matchedDuty.carType || ''
-            };
-        }
-
-        return null;
+    const normalizePlateBase = (plate) => String(plate || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const isRealVendorName = (name) => {
+        const s = String(name || '').trim();
+        return Boolean(s && !/^(outside\s*vendor|outside|other)$/i.test(s));
     };
 
-    // Helper: Find vendor name by driver name
+    // Helper: Find vendor and driver for an exact normalized car plate (newest record first; never auto-fills old trip payout)
+    const findMatchingVendorAndDriver = (inputCarNo) => {
+        const cleanInput = normalizePlateBase(inputCarNo);
+        if (!cleanInput || cleanInput.length < 4) return null;
+
+        const candidates = [];
+        const pushCandidate = (rec, tsVal) => {
+            const vendor = String(rec.vendorName || '').trim();
+            if (!isRealVendorName(vendor)) return;
+            candidates.push({
+                ...rec,
+                vendorName: vendor,
+                _ts: Number.isFinite(tsVal) ? tsVal : 0
+            });
+        };
+
+        (duties || []).forEach(d => {
+            const dPlate = normalizePlateBase(d.vehicle?.carNumber || d.customCarNumber);
+            if (dPlate === cleanInput) {
+                pushCandidate({
+                    vendorName: d.vendorName || d.ownerName || '',
+                    driverName: d.driver?.name || d.customDriverName || '',
+                    driverPhone: d.driver?.mobile || d.driver?.phone || d.driverMobile || '',
+                    carType: d.carType || ''
+                }, new Date(d.date || d.updatedAt || d.createdAt || 0).getTime());
+            }
+        });
+
+        (outsideVehicles || []).forEach(v => {
+            const vPlate = normalizePlateBase(v.carNumber || v.plateNumber);
+            if (vPlate === cleanInput) {
+                pushCandidate({
+                    vendorName: v.ownerName || v.vendorName || '',
+                    driverName: v.driverName || v.driver?.name || '',
+                    driverPhone: v.driverPhone || v.driver?.mobile || '',
+                    carType: v.carType || v.model || ''
+                }, new Date(v.createdAt || v.updatedAt || 0).getTime());
+            }
+        });
+
+        (vehicles || []).forEach(v => {
+            if (!v.ownerName && !v.isOutsideCar) return;
+            const vPlate = normalizePlateBase(v.carNumber || v.plateNumber);
+            if (vPlate === cleanInput) {
+                pushCandidate({
+                    vendorName: v.ownerName || '',
+                    driverName: v.driverName || v.driver?.name || '',
+                    driverPhone: v.driverPhone || v.driver?.mobile || '',
+                    carType: v.carType || v.model || ''
+                }, new Date(v.updatedAt || v.createdAt || 0).getTime());
+            }
+        });
+
+        if (candidates.length === 0) return null;
+        candidates.sort((a, b) => b._ts - a._ts);
+        const best = candidates[0];
+        return {
+            vendorName: best.vendorName,
+            driverName: best.driverName,
+            driverPhone: best.driverPhone,
+            carType: best.carType
+        };
+    };
+
+    // Helper: Find vendor name by exact driver name
     const findVendorByDriver = (driverNameOrId) => {
         if (!driverNameOrId) return '';
         const clean = String(driverNameOrId).toLowerCase().trim();
+        if (!clean || clean.length < 2) return '';
+
         const outV = (outsideVehicles || []).find(v => {
             const dName = (v.driverName || v.driver?.name || '').toLowerCase().trim();
-            return dName && (dName === clean || dName.includes(clean) || clean.includes(dName));
+            return dName && dName === clean && isRealVendorName(v.ownerName || v.vendorName);
         });
-        if (outV && (outV.ownerName || outV.vendorName)) return outV.ownerName || outV.vendorName;
+        if (outV) return (outV.ownerName || outV.vendorName || '').trim();
 
         const pastDuty = (duties || []).find(d => {
             const dName = (d.driver?.name || d.customDriverName || '').toLowerCase().trim();
-            return dName && (dName === clean || dName.includes(clean) || clean.includes(dName)) && (d.vendorName || d.ownerName);
+            return dName && dName === clean && isRealVendorName(d.vendorName || d.ownerName);
         });
-        if (pastDuty) return pastDuty.vendorName || pastDuty.ownerName;
+        if (pastDuty) return (pastDuty.vendorName || pastDuty.ownerName || '').trim();
 
         return '';
     };
@@ -1580,45 +1627,77 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
         fontSize: '13px'
     };
 
-    // Helper to check if a vehicle is already assigned on a date or date range in DRS
+    const normConflictPlate = (p) => String(p || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const normConflictDate = (dStr) => {
+        if (!dStr) return '';
+        if (typeof dStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dStr)) return dStr;
+        const d = new Date(dStr);
+        if (isNaN(d.getTime())) return String(dStr).slice(0, 10);
+        return d.toISOString().split('T')[0];
+    };
+
+    const vehiclePlateById = useMemo(() => {
+        const map = new Map();
+        (vehicles || []).forEach(v => {
+            if (v?._id) map.set(String(v._id), normConflictPlate(v.carNumber));
+        });
+        return map;
+    }, [vehicles]);
+
+    const dutyConflictIndex = useMemo(() => {
+        const byDate = {};
+        (duties || []).forEach(d => {
+            const dYMD = normConflictDate(d.date);
+            if (!dYMD) return;
+            const rawPlate = d.carNo || d.vehicleNumber || d.customCarNumber || (d.vehicle && (d.vehicle.carNumber || d.vehicle.plateNumber));
+            const dutyPlate = normConflictPlate(rawPlate);
+            const dutyVehId = d.vehicle ? String(d.vehicle._id || d.vehicle.id || (typeof d.vehicle === 'string' ? d.vehicle : '')) : '';
+            if (!dutyPlate && !dutyVehId) return;
+            if (!byDate[dYMD]) byDate[dYMD] = [];
+            byDate[dYMD].push({
+                _id: String(d._id || ''),
+                dutyPlate,
+                dutyVehId,
+                carNumber: rawPlate || dutyPlate,
+                date: d.date,
+                clientName: d.clientName || d.guestName || d.companyName || 'Another Guest',
+                duty: d.duty || d.route || 'Duty',
+                bookingId: d.bookingId || ''
+            });
+        });
+        return { byDate, sortedDates: Object.keys(byDate).sort() };
+    }, [duties]);
+
+    // Helper to check if a vehicle is already assigned on a date or date range in DRS (O(days) lookup)
     const checkVehicleConflict = (vehIdOrPlate, startDateStr, endDateStr = null, excludeDutyId = null) => {
         if (!vehIdOrPlate || !startDateStr) return null;
-        const normPlate = (p) => String(p || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-        const vehObj = (vehicles || []).find(v => String(v._id) === String(vehIdOrPlate));
-        const targetPlate = normPlate(vehObj?.carNumber || vehIdOrPlate);
+        const vehKey = String(vehIdOrPlate);
+        const targetPlate = vehiclePlateById.get(vehKey) || normConflictPlate(vehIdOrPlate);
         if (!targetPlate) return null;
 
-        const normTargetDate = (dStr) => {
-            if (!dStr) return '';
-            const d = new Date(dStr);
-            if (isNaN(d.getTime())) return String(dStr).slice(0, 10);
-            return d.toISOString().split('T')[0];
-        };
+        const sYMD = normConflictDate(startDateStr);
+        const rawEYMD = endDateStr && endDateStr >= startDateStr ? normConflictDate(endDateStr) : sYMD;
+        const eYMD = rawEYMD && rawEYMD >= sYMD ? rawEYMD : sYMD;
+        const exclStr = excludeDutyId ? String(excludeDutyId) : '';
 
-        const sYMD = normTargetDate(startDateStr);
-        const eYMD = endDateStr && endDateStr >= startDateStr ? normTargetDate(endDateStr) : sYMD;
-
-        // Check against current duties state
-        const found = (duties || []).find(d => {
-            if (excludeDutyId && String(d._id) === String(excludeDutyId)) return false;
-            const dYMD = normTargetDate(d.date);
-            if (!dYMD || dYMD < sYMD || dYMD > eYMD) return false;
-
-            const dutyPlate = normPlate(d.carNo || d.vehicleNumber || (d.vehicle && (d.vehicle.carNumber || d.vehicle.plateNumber)));
-            const dutyVehId = d.vehicle && (d.vehicle._id || d.vehicle.id || (typeof d.vehicle === 'string' ? d.vehicle : ''));
-            if (dutyPlate && targetPlate && dutyPlate === targetPlate) return true;
-            if (dutyVehId && String(dutyVehId) === String(vehIdOrPlate)) return true;
-            return false;
-        });
-
-        if (found) {
-            return {
-                carNumber: found.carNo || found.vehicleNumber || (found.vehicle && found.vehicle.carNumber) || targetPlate,
-                date: found.date,
-                clientName: found.clientName || found.guestName || found.companyName || 'Another Guest',
-                duty: found.duty || found.route || 'Duty',
-                bookingId: found.bookingId || ''
-            };
+        for (let i = 0; i < dutyConflictIndex.sortedDates.length; i++) {
+            const dYMD = dutyConflictIndex.sortedDates[i];
+            if (dYMD < sYMD) continue;
+            if (dYMD > eYMD) break;
+            const list = dutyConflictIndex.byDate[dYMD];
+            for (let j = 0; j < list.length; j++) {
+                const entry = list[j];
+                if (exclStr && entry._id === exclStr) continue;
+                if ((entry.dutyPlate && entry.dutyPlate === targetPlate) || (entry.dutyVehId && entry.dutyVehId === vehKey)) {
+                    return {
+                        carNumber: entry.carNumber || targetPlate,
+                        date: entry.date,
+                        clientName: entry.clientName,
+                        duty: entry.duty,
+                        bookingId: entry.bookingId
+                    };
+                }
+            }
         }
         return null;
     };
@@ -1692,26 +1771,31 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                 : [{ carType: directForm.carType || 'Sedan', driver: directForm.driver || '', vehicle: directForm.vehicle || '' }];
 
             const mappedVehicles = vList.map(v => {
-                const sDrv = drivers.find(d => d._id === v.driver);
-                const sVeh = vehicles.find(vh => vh._id === v.vehicle);
-                const carNum = sVeh ? sVeh.carNumber : (v.customCarNumber || '');
-                const drvName = sDrv ? sDrv.name : (v.customDriverName || '');
-                const isOutside = Boolean(v.isOutsideCar || v.vendorName || (!sVeh && carNum));
+                const cleanDriverId = (v.driver && v.driver !== 'custom') ? v.driver : null;
+                const cleanVehicleId = (v.vehicle && v.vehicle !== 'custom') ? v.vehicle : null;
+                const sDrv = cleanDriverId ? drivers.find(d => d._id === cleanDriverId) : null;
+                const sVeh = cleanVehicleId ? vehicles.find(vh => vh._id === cleanVehicleId) : null;
+                const carNum = sVeh ? sVeh.carNumber : (v.customCarNumber || '').trim().toUpperCase();
+                const drvName = sDrv ? sDrv.name : (v.customDriverName || '').trim();
+                const drvMobile = sDrv ? (sDrv.mobile || sDrv.phone || '') : (v.driverMobile || '').trim();
+                const vName = (v.vendorName || sVeh?.ownerName || '').trim();
+                const isOutside = Boolean(v.isOutsideCar || v.vehicle === 'custom' || vName || sVeh?.isOutsideCar || (!sVeh && carNum));
                 return {
                     carType: v.carType || 'Sedan',
-                    driver: v.driver || null,
+                    driver: cleanDriverId,
                     customDriverName: drvName,
-                    vehicle: v.vehicle || null,
+                    driverMobile: drvMobile,
+                    vehicle: cleanVehicleId,
                     customCarNumber: carNum,
-                    vendorName: v.vendorName || '',
-                    vendorPayout: Number(v.vendorPayout) || 0,
+                    vendorName: vName,
+                    vendorPayout: Number(v.vendorPayout ?? sVeh?.buyAmount) || 0,
                     isOutsideCar: isOutside
                 };
             });
 
             const firstV = mappedVehicles[0] || {};
-            const selectedDriverObj = drivers.find(d => d._id === (firstV.driver || directForm.driver));
-            const selectedVehicleObj = vehicles.find(v => v._id === (firstV.vehicle || directForm.vehicle));
+            const allAssigned = mappedVehicles.every(m => Boolean(m.driver || m.customDriverName));
+            const noneAssigned = mappedVehicles.every(m => !(m.driver || m.customDriverName));
 
             const payload = {
                 company: selectedCompany._id,
@@ -1720,14 +1804,19 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                 hotel: directForm.hotel.trim(),
                 source: directForm.source || 'Direct Walk-in / Call',
                 date: directForm.date,
+                endDate: directForm.endDate || directForm.date,
                 time: directForm.time || '09:00 AM',
                 duty: directForm.duty.trim() || 'City Duty',
                 itinerary: directForm.duty.trim() || 'City Duty',
-                carType: directForm.carType || 'Sedan',
-                driver: directForm.driver || null,
-                customDriverName: selectedDriverObj ? selectedDriverObj.name : '',
-                vehicle: directForm.vehicle || null,
-                customCarNumber: selectedVehicleObj ? selectedVehicleObj.carNumber : '',
+                carType: firstV.carType || directForm.carType || 'Sedan',
+                driver: firstV.driver || null,
+                customDriverName: firstV.customDriverName || '',
+                driverMobile: firstV.driverMobile || '',
+                vehicle: firstV.vehicle || null,
+                customCarNumber: firstV.customCarNumber || '',
+                vendorName: firstV.vendorName || '',
+                vendorPayout: firstV.vendorPayout || 0,
+                isOutsideCar: Boolean(firstV.isOutsideCar),
                 revenue: Number(directForm.revenue) || 0,
                 advancePaid: Number(directForm.advancePaid) || 0,
                 paymentMode: directForm.paymentMode,
@@ -1736,7 +1825,7 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                 vehicles: mappedVehicles,
                 numberOfCars: mappedVehicles.length,
                 createConfirmedBooking: directForm.createConfirmedBooking,
-                status: (directForm.driver || selectedDriverObj) ? 'Assigned' : 'Scheduled'
+                status: noneAssigned ? 'Scheduled' : (allAssigned ? 'Assigned' : undefined)
             };
 
             const { data } = await axios.post('/api/drs', payload);
@@ -3845,41 +3934,92 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                                         </button>
                                     </div>
 
-                                    {(directForm.assignedVehicles || [{ id: 1, carType: directForm.carType || 'Sedan', driver: directForm.driver || '', vehicle: directForm.vehicle || '' }]).map((vItem, vIdx) => (
+                                    {(directForm.assignedVehicles || [createEmptyDirectVehicle({ id: 1, carType: directForm.carType || 'Sedan', driver: directForm.driver || '', vehicle: directForm.vehicle || '' })]).map((vItem, vIdx) => {
+                                        const isOutsideActive = Boolean(vItem.isOutsideCar || vItem.vehicle === 'custom');
+                                        const isCustomDriverActive = vItem.driver === 'custom';
+                                        return (
                                         <div key={vItem.id || vIdx} style={{
-                                            background: 'rgba(15, 23, 42, 0.7)',
-                                            border: '1px solid rgba(255, 255, 255, 0.08)',
+                                            background: isOutsideActive ? 'rgba(88, 28, 135, 0.14)' : 'rgba(15, 23, 42, 0.7)',
+                                            border: isOutsideActive ? '1px solid rgba(192, 132, 252, 0.35)' : '1px solid rgba(255, 255, 255, 0.08)',
                                             borderRadius: '10px',
                                             padding: '10px 12px',
                                             display: 'flex',
                                             flexDirection: 'column',
                                             gap: '8px'
                                         }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                <span style={{ fontSize: '11px', fontWeight: '800', color: '#38bdf8', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                <span style={{ fontSize: '11px', fontWeight: '800', color: isOutsideActive ? '#e9d5ff' : '#38bdf8', display: 'flex', alignItems: 'center', gap: '6px' }}>
                                                     <Car size={12} /> Vehicle #{vIdx + 1}
+                                                    {isOutsideActive && (
+                                                        <span style={{
+                                                            fontSize: '9.5px',
+                                                            fontWeight: '800',
+                                                            color: '#e9d5ff',
+                                                            background: 'rgba(192, 132, 252, 0.2)',
+                                                            border: '1px solid rgba(192, 132, 252, 0.45)',
+                                                            padding: '1px 6px',
+                                                            borderRadius: '6px'
+                                                        }}>
+                                                            Outside Car
+                                                        </span>
+                                                    )}
                                                 </span>
-                                                {(directForm.assignedVehicles || []).length > 1 && (
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                                     <button
                                                         type="button"
-                                                        onClick={() => handleRemoveDirectVehicle(vIdx)}
+                                                        onClick={() => {
+                                                            if (isOutsideActive) {
+                                                                handlePatchDirectVehicle(vIdx, {
+                                                                    isOutsideCar: false,
+                                                                    vehicle: vItem.vehicle === 'custom' ? '' : vItem.vehicle,
+                                                                    customCarNumber: '',
+                                                                    vendorName: '',
+                                                                    vendorPayout: ''
+                                                                });
+                                                            } else {
+                                                                handlePatchDirectVehicle(vIdx, {
+                                                                    isOutsideCar: true,
+                                                                    vehicle: 'custom',
+                                                                    customCarNumber: ''
+                                                                });
+                                                                setConflictWarning(null);
+                                                            }
+                                                        }}
                                                         style={{
-                                                            background: 'rgba(239, 68, 68, 0.15)',
-                                                            border: '1px solid rgba(239, 68, 68, 0.3)',
-                                                            color: '#f87171',
-                                                            padding: '3px 8px',
+                                                            background: isOutsideActive ? 'rgba(192, 132, 252, 0.22)' : 'rgba(255, 255, 255, 0.06)',
+                                                            border: isOutsideActive ? '1px solid rgba(192, 132, 252, 0.5)' : '1px solid rgba(255, 255, 255, 0.14)',
+                                                            color: isOutsideActive ? '#e9d5ff' : 'rgba(255, 255, 255, 0.78)',
+                                                            padding: '3px 9px',
                                                             borderRadius: '6px',
                                                             fontSize: '10.5px',
                                                             fontWeight: '700',
-                                                            cursor: 'pointer',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            gap: '4px'
+                                                            cursor: 'pointer'
                                                         }}
                                                     >
-                                                        <Trash2 size={11} /> Remove Car
+                                                        {isOutsideActive ? 'Outside Car Active' : '+ Outside / Market Car'}
                                                     </button>
-                                                )}
+                                                    {(directForm.assignedVehicles || []).length > 1 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleRemoveDirectVehicle(vIdx)}
+                                                            style={{
+                                                                background: 'rgba(239, 68, 68, 0.15)',
+                                                                border: '1px solid rgba(239, 68, 68, 0.3)',
+                                                                color: '#f87171',
+                                                                padding: '3px 8px',
+                                                                borderRadius: '6px',
+                                                                fontSize: '10.5px',
+                                                                fontWeight: '700',
+                                                                cursor: 'pointer',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                gap: '4px'
+                                                            }}
+                                                        >
+                                                            <Trash2 size={11} /> Remove Car
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </div>
 
                                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
@@ -3906,12 +4046,39 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                                                     </label>
                                                     <select
                                                         value={vItem.driver || ''}
-                                                        onChange={(e) => handleUpdateDirectVehicleField(vIdx, 'driver', e.target.value)}
-                                                        style={{ width: '100%', padding: '8px 10px', background: '#0b1120', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: 'white', fontSize: '12px', outline: 'none' }}
+                                                        onChange={(e) => {
+                                                            const val = e.target.value;
+                                                            if (val === 'custom') {
+                                                                handlePatchDirectVehicle(vIdx, {
+                                                                    driver: 'custom',
+                                                                    customDriverName: '',
+                                                                    driverMobile: ''
+                                                                });
+                                                            } else if (val) {
+                                                                const dObj = drivers.find(d => d._id === val);
+                                                                const matchedVendor = dObj ? findVendorByDriver(dObj.name) : '';
+                                                                handlePatchDirectVehicle(vIdx, {
+                                                                    driver: val,
+                                                                    customDriverName: dObj?.name || '',
+                                                                    driverMobile: dObj?.mobile || dObj?.phone || '',
+                                                                    ...(isOutsideActive && !vItem.vendorName && matchedVendor ? { vendorName: matchedVendor } : {})
+                                                                });
+                                                            } else {
+                                                                handlePatchDirectVehicle(vIdx, {
+                                                                    driver: '',
+                                                                    customDriverName: '',
+                                                                    driverMobile: ''
+                                                                });
+                                                            }
+                                                        }}
+                                                        style={{ width: '100%', padding: '8px 10px', background: '#0b1120', border: isCustomDriverActive ? '1px solid rgba(251, 191, 36, 0.5)' : '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: isCustomDriverActive ? '#fde68a' : 'white', fontSize: '12px', outline: 'none' }}
                                                     >
                                                         <option value="">-- Select Driver (Optional) --</option>
+                                                        <option value="custom" style={{ color: '#fbbf24', fontWeight: '800', background: '#0b1120' }}>
+                                                            + Other / Outsourced Driver (Custom)
+                                                        </option>
                                                         {drivers.map(d => (
-                                                            <option key={d._id} value={d._id}>{d.name} ({d.mobile || 'No mob'})</option>
+                                                            <option key={d._id} value={d._id}>{d.name} ({d.mobile || d.phone || 'No mob'})</option>
                                                         ))}
                                                     </select>
                                                 </div>
@@ -3920,20 +4087,44 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                                                         Assign Vehicle
                                                     </label>
                                                     <select
-                                                        value={vItem.vehicle || ''}
+                                                        value={vItem.vehicle || (isOutsideActive ? 'custom' : '')}
                                                         onChange={(e) => {
                                                             const val = e.target.value;
-                                                            handleUpdateDirectVehicleField(vIdx, 'vehicle', val);
-                                                            if (val) {
+                                                            if (val === 'custom') {
+                                                                handlePatchDirectVehicle(vIdx, {
+                                                                    vehicle: 'custom',
+                                                                    isOutsideCar: true,
+                                                                    customCarNumber: ''
+                                                                });
+                                                                setConflictWarning(null);
+                                                            } else if (val) {
+                                                                const vObj = vehicles.find(v => v._id === val);
+                                                                handlePatchDirectVehicle(vIdx, {
+                                                                    vehicle: val,
+                                                                    isOutsideCar: Boolean(vObj?.isOutsideCar),
+                                                                    customCarNumber: vObj?.carNumber || '',
+                                                                    vendorName: vObj?.ownerName || '',
+                                                                    vendorPayout: vObj?.buyAmount || ''
+                                                                });
                                                                 checkAndTriggerConflict(val, directForm.date, directForm.endDate);
                                                             } else {
+                                                                handlePatchDirectVehicle(vIdx, {
+                                                                    vehicle: '',
+                                                                    isOutsideCar: false,
+                                                                    customCarNumber: '',
+                                                                    vendorName: '',
+                                                                    vendorPayout: ''
+                                                                });
                                                                 setConflictWarning(null);
                                                             }
                                                         }}
-                                                        style={{ width: '100%', padding: '8px 10px', background: '#0b1120', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: 'white', fontSize: '12px', outline: 'none' }}
+                                                        style={{ width: '100%', padding: '8px 10px', background: '#0b1120', border: isOutsideActive ? '1px solid rgba(192, 132, 252, 0.5)' : '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: isOutsideActive ? '#e9d5ff' : 'white', fontSize: '12px', outline: 'none' }}
                                                     >
                                                         <option value="">-- Select Vehicle (Optional) --</option>
-                                                        {vehicles.map(v => {
+                                                        <option value="custom" style={{ color: '#c084fc', fontWeight: '800', background: '#0b1120' }}>
+                                                            + Outside / Market Car (Enter Details)
+                                                        </option>
+                                                        {vehicles.filter(v => !v.isOutsideCar).map(v => {
                                                             const busy = checkVehicleConflict(v._id, directForm.date, directForm.endDate);
                                                             return (
                                                                 <option key={v._id} value={v._id} style={{ color: busy ? '#facc15' : 'white', background: '#0b1120' }}>
@@ -3944,8 +4135,125 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                                                     </select>
                                                 </div>
                                             </div>
+
+                                            {isCustomDriverActive && (
+                                                <div style={{
+                                                    display: 'grid',
+                                                    gridTemplateColumns: '1fr 1fr',
+                                                    gap: '10px',
+                                                    background: 'rgba(245, 158, 11, 0.08)',
+                                                    border: '1px solid rgba(245, 158, 11, 0.25)',
+                                                    borderRadius: '8px',
+                                                    padding: '8px 10px'
+                                                }}>
+                                                    <div>
+                                                        <label style={{ fontSize: '10.5px', color: '#fde68a', fontWeight: '700', display: 'block', marginBottom: '3px' }}>
+                                                            Outsourced Driver Name
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Enter driver name"
+                                                            value={vItem.customDriverName || ''}
+                                                            onChange={(e) => handleUpdateDirectVehicleField(vIdx, 'customDriverName', e.target.value)}
+                                                            style={{ width: '100%', padding: '7px 10px', background: '#0b1120', border: '1px solid rgba(251, 191, 36, 0.35)', borderRadius: '7px', color: '#fef3c7', fontSize: '12px', fontWeight: '700', outline: 'none' }}
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label style={{ fontSize: '10.5px', color: '#fde68a', fontWeight: '700', display: 'block', marginBottom: '3px' }}>
+                                                            Driver Mobile (Optional)
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            placeholder="e.g. 9829012345"
+                                                            value={vItem.driverMobile || ''}
+                                                            onChange={(e) => handleUpdateDirectVehicleField(vIdx, 'driverMobile', e.target.value)}
+                                                            style={{ width: '100%', padding: '7px 10px', background: '#0b1120', border: '1px solid rgba(251, 191, 36, 0.35)', borderRadius: '7px', color: '#fef3c7', fontSize: '12px', fontWeight: '700', outline: 'none' }}
+                                                        />
+                                                    </div>
+                                                </div>
+                                            )}
+
+                                            {isOutsideActive && (
+                                                <div style={{
+                                                    background: 'rgba(192, 132, 252, 0.08)',
+                                                    border: '1px solid rgba(192, 132, 252, 0.28)',
+                                                    borderRadius: '8px',
+                                                    padding: '9px 10px',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    gap: '6px'
+                                                }}>
+                                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
+                                                        <span style={{ fontSize: '11px', fontWeight: '800', color: '#c084fc' }}>
+                                                            Outside / Market Car Details
+                                                        </span>
+                                                        <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.45)' }}>
+                                                            Auto-syncs with Outside Cars & Vendor Ledger
+                                                        </span>
+                                                    </div>
+                                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr 0.9fr', gap: '8px' }}>
+                                                        <div>
+                                                            <label style={{ fontSize: '10.5px', color: '#e9d5ff', fontWeight: '700', display: 'block', marginBottom: '3px' }}>
+                                                                Outside Car Number
+                                                            </label>
+                                                            <input
+                                                                type="text"
+                                                                placeholder="e.g. RJ27TA9053"
+                                                                value={vItem.customCarNumber || ''}
+                                                                onChange={(e) => {
+                                                                    const plateVal = e.target.value.toUpperCase();
+                                                                    const match = findMatchingVendorAndDriver(plateVal);
+                                                                    const canUpdateVendor = !vItem.vendorName || vItem.vendorName === vItem._autoVendorName;
+                                                                    const patch = {
+                                                                        customCarNumber: plateVal,
+                                                                        isOutsideCar: true
+                                                                    };
+                                                                    if (match?.vendorName) {
+                                                                        if (canUpdateVendor) {
+                                                                            patch.vendorName = match.vendorName;
+                                                                            patch._autoVendorName = match.vendorName;
+                                                                        }
+                                                                    } else if (vItem.vendorName && vItem.vendorName === vItem._autoVendorName) {
+                                                                        patch.vendorName = '';
+                                                                        patch._autoVendorName = '';
+                                                                    }
+                                                                    handlePatchDirectVehicle(vIdx, patch);
+                                                                }}
+                                                                style={{ width: '100%', padding: '7px 10px', background: '#0b1120', border: '1px solid rgba(56, 189, 248, 0.35)', borderRadius: '7px', color: '#38bdf8', fontSize: '12px', fontWeight: '800', outline: 'none' }}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label style={{ fontSize: '10.5px', color: '#e9d5ff', fontWeight: '700', display: 'block', marginBottom: '3px' }}>
+                                                                Vendor / Owner Name
+                                                            </label>
+                                                            <input
+                                                                type="text"
+                                                                list="drsOpsVendorDataList"
+                                                                placeholder="e.g. Travel World"
+                                                                value={vItem.vendorName || ''}
+                                                                onChange={(e) => handlePatchDirectVehicle(vIdx, { vendorName: e.target.value, _autoVendorName: '' })}
+                                                                style={{ width: '100%', padding: '7px 10px', background: '#0b1120', border: '1px solid rgba(192, 132, 252, 0.4)', borderRadius: '7px', color: '#e9d5ff', fontSize: '12px', fontWeight: '700', outline: 'none' }}
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <label style={{ fontSize: '10.5px', color: '#fca5a5', fontWeight: '700', display: 'block', marginBottom: '3px' }}>
+                                                                Vendor Payout (₹)
+                                                            </label>
+                                                            <input
+                                                                type="number"
+                                                                min="0"
+                                                                placeholder="e.g. 2500"
+                                                                value={vItem.vendorPayout || ''}
+                                                                onChange={(e) => handleUpdateDirectVehicleField(vIdx, 'vendorPayout', e.target.value)}
+                                                                style={{ width: '100%', padding: '7px 10px', background: '#0b1120', border: '1px solid rgba(248, 113, 113, 0.4)', borderRadius: '7px', color: '#fca5a5', fontSize: '12px', fontWeight: '700', outline: 'none' }}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
                                         </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
 
                                 {/* Row 5: Package Revenue & Advance */}
@@ -4205,7 +4513,6 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                                                 const match = findMatchingVendorAndDriver(val);
                                                 if (match) {
                                                     if (match.vendorName && !assignVendorName) setAssignVendorName(match.vendorName);
-                                                    if (match.buyAmount && !assignVendorPayout) setAssignVendorPayout(match.buyAmount);
                                                     if (match.driverName && !assignCustomDriverName && !assignDriverId) {
                                                         setAssignCustomDriverName(match.driverName);
                                                     }
@@ -4517,7 +4824,6 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                                                     customCarNumber: val,
                                                     ...(prev.vehicle ? { vehicle: '' } : {}),
                                                     ...(match?.vendorName && !prev.vendorName ? { vendorName: match.vendorName } : {}),
-                                                    ...(match?.buyAmount && !prev.vendorPayout ? { vendorPayout: match.buyAmount } : {}),
                                                     ...(match?.driverName && !prev.customDriverName ? { customDriverName: match.driverName } : {})
                                                 }));
                                             }}

@@ -314,13 +314,24 @@ const AdminDashboard = () => {
     };
 
     useEffect(() => {
+        let lastStatsFetchAt = Date.now();
         fetchStats();
-        let interval = setInterval(fetchStats, 5 * 60 * 1000); // Refresh every 5 min
+        let interval = setInterval(() => {
+            lastStatsFetchAt = Date.now();
+            fetchStats();
+        }, 5 * 60 * 1000); // Refresh every 5 min
 
         const handleVisibility = () => {
             if (document.visibilityState === 'visible') {
-                fetchStats();
-                interval = setInterval(fetchStats, 5 * 60 * 1000);
+                clearInterval(interval);
+                if (Date.now() - lastStatsFetchAt >= 30 * 1000) {
+                    lastStatsFetchAt = Date.now();
+                    fetchStats();
+                }
+                interval = setInterval(() => {
+                    lastStatsFetchAt = Date.now();
+                    fetchStats();
+                }, 5 * 60 * 1000);
             } else {
                 clearInterval(interval);
             }

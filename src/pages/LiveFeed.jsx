@@ -120,7 +120,6 @@ const LiveFeed = () => {
     }); // 'feed' | 'drs' | 'calendar'
     const [activeTab, setActiveTab] = useState('drivers'); // 'drivers', 'vehicles', 'history'
     const [searchQuery, setSearchQuery] = useState('');
-    const [currentTimeIST, setCurrentTimeIST] = useState(formatTimeIST(new Date()));
     const [selectedDriver, setSelectedDriver] = useState(null);
     const [showDriverModal, setShowDriverModal] = useState(false);
     const [events, setEvents] = useState([]);
@@ -128,13 +127,7 @@ const LiveFeed = () => {
     const [viewerUrl, setViewerUrl] = useState(null);
     const [drsInitialDate, setDrsInitialDate] = useState(null);
     const dateInputRef = useRef(null);
-
-    useEffect(() => {
-        const timer = setInterval(() => {
-            setCurrentTimeIST(formatTimeIST(new Date()));
-        }, 1000);
-        return () => clearInterval(timer);
-    }, []);
+    const lastFeedFetchAtRef = useRef(0);
 
     const getTodayLocal = () => todayIST();
 
@@ -211,12 +204,17 @@ const LiveFeed = () => {
             return;
         }
         if (!stats) setLoading(true);
+        lastFeedFetchAtRef.current = Date.now();
         fetchFeed();
         fetchEvents();
-        const interval = setInterval(() => fetchFeed(false), 3 * 60 * 1000); // 3 min refresh
+        const interval = setInterval(() => {
+            lastFeedFetchAtRef.current = Date.now();
+            fetchFeed(false);
+        }, 3 * 60 * 1000); // 3 min refresh
 
         const handleVisibility = () => {
-            if (document.visibilityState === 'visible') {
+            if (document.visibilityState === 'visible' && Date.now() - lastFeedFetchAtRef.current >= 30 * 1000) {
+                lastFeedFetchAtRef.current = Date.now();
                 fetchFeed(false);
             }
         };
