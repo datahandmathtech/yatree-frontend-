@@ -8,7 +8,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import PremiumDateInput from './PremiumDateInput';
 import DutySlipModal from './DutySlipModal';
-import { todayIST, toISTDateString } from '../../utils/istUtils';
+import { todayIST, toISTDateString, parseTimeToMinutes } from '../../utils/istUtils';
 
 // Formats date into short key like "1-10", "2-10" using IST
 const getShortDateKey = (dateVal) => {
@@ -433,12 +433,12 @@ export default function LiveDRSExcelView({
             groups[dateKey].duties.push(duty);
         });
 
-        // Sort duties chronologically within each day
+        // Sort duties chronologically across 24 hours (12:00 AM -> 12:00 PM -> 11:59 PM -> APG/TBA)
         Object.values(groups).forEach(g => {
             g.duties.sort((a, b) => {
-                const tA = (a.time || '').toLowerCase();
-                const tB = (b.time || '').toLowerCase();
-                return tA.localeCompare(tB);
+                const diff = parseTimeToMinutes(a.time) - parseTimeToMinutes(b.time);
+                if (diff !== 0) return diff;
+                return (Number(a.carIndex) || 1) - (Number(b.carIndex) || 1);
             });
         });
 

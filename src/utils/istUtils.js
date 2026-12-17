@@ -216,6 +216,45 @@ export const getSidebarMonthOptions = (fyString) => {
     ];
 };
 
+/**
+ * Parses a time string into minutes since midnight (0..1439) for 24-hour chronological sorting:
+ *   12:00 AM (00:00) = 0 ... 11:59 AM = 719
+ *   12:00 PM (12:00) = 720 ... 11:59 PM = 1439
+ * Supports 12h AM/PM ("12:30 AM", "01:30 PM", "9 AM", "17:15 PM"), 24h ("00:30", "14:15", "14:15 HRs"),
+ * and places APG / TBA / unknown strings after timed duties.
+ */
+export const parseTimeToMinutes = (timeStr) => {
+    if (!timeStr) return 99999;
+    const s = String(timeStr).trim().toUpperCase();
+    if (!s) return 99999;
+    if (s === 'APG') return 99000;
+    if (s === 'TBA' || s === 'TBD' || s === 'N/A' || s === 'ON DUTY') return 99900;
+
+    const match = s.match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(AM|PM)?(?:\s*(?:HRS?|HR|H))?(?:\s|$)/i);
+    if (match) {
+        let hours = parseInt(match[1], 10);
+        const hasMinutes = match[2] !== undefined;
+        const minutes = hasMinutes ? parseInt(match[2], 10) : 0;
+        const meridiem = match[3] ? match[3].toUpperCase() : null;
+
+        if (!Number.isNaN(hours) && !Number.isNaN(minutes) && minutes >= 0 && minutes < 60 && hours >= 0 && hours <= 24) {
+            if (meridiem === 'AM') {
+                if (hours === 12) hours = 0;
+            } else if (meridiem === 'PM') {
+                if (hours >= 1 && hours < 12) hours += 12;
+            } else if (!hasMinutes && hours >= 1 && hours <= 6) {
+                hours += 12;
+            }
+            if (hours === 24 && minutes === 0) return 1440;
+            if (hours >= 0 && hours < 24) {
+                return hours * 60 + minutes;
+            }
+        }
+    }
+
+    return 80000;
+};
+
 export default {
     todayIST,
     firstDayOfMonthIST,
@@ -230,4 +269,5 @@ export default {
     getFinancialYear,
     getAvailableFinancialYears,
     getSidebarMonthOptions,
+    parseTimeToMinutes,
 };

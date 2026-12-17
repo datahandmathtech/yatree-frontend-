@@ -5,7 +5,7 @@ import {
     Car, CheckCircle2, AlertCircle, Info, ExternalLink, X, Plus, Filter, Search, User, Package, Eye
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { todayIST, toISTDateString } from '../../utils/istUtils';
+import { todayIST, toISTDateString, parseTimeToMinutes } from '../../utils/istUtils';
 import AssignDriverModal from './AssignDriverModal';
 import DutySlipModal from './DutySlipModal';
 
@@ -45,33 +45,8 @@ const PACKAGE_PALETTE = [
     { name: 'Deep Ocean', bg: '#0369a1', border: '#075985', badgeBg: 'rgba(0,0,0,0.35)', badgeText: '#e0e2fe' }
 ];
 
-// Robust time parser for chronological sorting (earliest time first)
-export const parseDutyTimeToMinutes = (timeStr) => {
-    if (!timeStr || typeof timeStr !== 'string') return 9999;
-    const clean = timeStr.trim().toUpperCase();
-    if (!clean || clean === 'APG' || clean === 'TBD' || clean === 'N/A' || clean === 'ON DUTY') return 9999;
-
-    // 12-hour AM/PM format (e.g. "06:30 AM", "9:30AM", "07:15 PM")
-    const match12 = clean.match(/^(\d{1,2}):?(\d{2})?\s*(AM|PM)$/i);
-    if (match12) {
-        let hours = parseInt(match12[1], 10);
-        const minutes = parseInt(match12[2] || '0', 10);
-        const meridian = match12[3].toUpperCase();
-        if (meridian === 'PM' && hours < 12) hours += 12;
-        if (meridian === 'AM' && hours === 12) hours = 0;
-        return hours * 60 + minutes;
-    }
-
-    // 24-hour format (e.g. "14:00", "09:30", "7:45")
-    const match24 = clean.match(/^(\d{1,2}):(\d{2})/);
-    if (match24) {
-        const hours = parseInt(match24[1], 10);
-        const minutes = parseInt(match24[2], 10);
-        return hours * 60 + minutes;
-    }
-
-    return 9999;
-};
+// Robust 24-hour time parser alias (12:00 AM -> 12:00 PM -> 11:59 PM -> APG)
+export const parseDutyTimeToMinutes = parseTimeToMinutes;
 
 // Helper to classify if a duty is Outside (Outstation) or City Local
 const isOutsideDuty = (duty) => {

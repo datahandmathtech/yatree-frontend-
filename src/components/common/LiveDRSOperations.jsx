@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import PremiumDateInput from './PremiumDateInput';
-import { formatDateIST, formatTimeIST, todayIST, nowIST, toISTDateString } from '../../utils/istUtils';
+import { formatDateIST, formatTimeIST, todayIST, nowIST, toISTDateString, parseTimeToMinutes } from '../../utils/istUtils';
 import { generateBookingConfirmationPDF } from '../../utils/bookingConfirmationPdf';
 import ClientLedgerDrawer from './ClientLedgerDrawer';
 import BankSelector from './BankSelector';
@@ -17,40 +17,6 @@ import LiveDRSExcelView from './LiveDRSExcelView';
 import GoogleSheetSyncModal from './GoogleSheetSyncModal';
 import AssignDriverModal from './AssignDriverModal';
 import { Edit, Download, User } from 'lucide-react';
-
-// Smart Time Parser for Chronological Sorting
-const parseTimeToMinutes = (timeStr) => {
-    if (!timeStr) return 99999;
-    const s = String(timeStr).trim().toUpperCase();
-    if (s === 'APG') return 99000;
-    if (s === 'TBA') return 99900;
-
-    const match24 = s.match(/^(\d{1,2}):(\d{2})$/);
-    if (match24) {
-        let hours = parseInt(match24[1], 10);
-        const minutes = parseInt(match24[2], 10);
-        return hours * 60 + minutes;
-    }
-
-    const match12 = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/i);
-    if (match12) {
-        let hours = parseInt(match12[1], 10);
-        const minutes = parseInt(match12[2] || '0', 10);
-        const meridiem = match12[3].toUpperCase();
-        if (meridiem === 'PM' && hours < 12) hours += 12;
-        if (meridiem === 'AM' && hours === 12) hours = 0;
-        return hours * 60 + minutes;
-    }
-
-    const matchHour = s.match(/^(\d{1,2})$/);
-    if (matchHour) {
-        let hours = parseInt(matchHour[1], 10);
-        if (hours >= 1 && hours <= 6) hours += 12;
-        return hours * 60;
-    }
-
-    return 80000;
-};
 
 const getTomorrowDate = () => {
     const d = new Date();
