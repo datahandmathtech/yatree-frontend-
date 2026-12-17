@@ -239,6 +239,7 @@ input[type="datetime-local"]::-webkit-datetime-edit-text {
 }
 
 .premium-input-group {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2200,6 +2201,7 @@ header.dashboard-header {
 }
 
 .premium-input-group {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;

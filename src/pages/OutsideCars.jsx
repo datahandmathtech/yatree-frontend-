@@ -14,6 +14,13 @@ import { todayIST, toISTDateString, firstDayOfMonthIST, formatDateIST, nowIST } 
 
 const normalizePlate = (str) => String(str || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
 
+const getEntryAmount = (v) => {
+    if (!v) return 0;
+    const isBuy = (v.transactionType || 'Buy') === 'Buy';
+    if (isBuy) return Number(v.buyAmount) > 0 ? Number(v.buyAmount) : (Number(v.dutyAmount) || 0);
+    return Number(v.sellAmount) > 0 ? Number(v.sellAmount) : (Number(v.dutyAmount) || 0);
+};
+
 const OutsideCars = () => {
     const { theme } = useTheme();
     const { selectedCompany } = useCompany();
@@ -90,6 +97,7 @@ const OutsideCars = () => {
             dutyAmount: '',
             dropLocation: '',
             transactionType: 'Buy',
+            workBasis: 'Fix Basis',
             date: ''
         });
     }, [location.pathname, location.key]);
@@ -123,6 +131,8 @@ const OutsideCars = () => {
     const [selectedId, setSelectedId] = useState(null);
     const [suggestions, setSuggestions] = useState([]);
     const [showSuggestions, setShowSuggestions] = useState(false);
+    const [vendorSuggestions, setVendorSuggestions] = useState([]);
+    const [showVendorSuggestions, setShowVendorSuggestions] = useState(false);
     const [propSuggestions, setPropSuggestions] = useState([]);
     const [showPropSuggestions, setShowPropSuggestions] = useState(false);
     const [catSuggestions, setCatSuggestions] = useState([]);
@@ -180,6 +190,7 @@ const OutsideCars = () => {
 
             const rawOutVehs = outRes.data?.vehicles?.filter(v => v.isOutsideCar) || [];
             const outVehs = rawOutVehs.filter(v => {
+                if (v.transactionType === 'Sell') return true;
                 const plate = normalizePlate(v.carNumber?.split('#')[0] || '');
                 return !fleetPlates.has(plate);
             });
@@ -271,12 +282,12 @@ const OutsideCars = () => {
             doc.setLineWidth(0.5);
             doc.line(15, 68, 50, 68);
 
-            const totalAmount = filtered.reduce((sum, v) => sum + (Number((v.transactionType === 'Buy' && v.buyAmount) ? v.buyAmount : v.dutyAmount) || 0), 0);
+            const totalAmount = filtered.reduce((sum, v) => sum + getEntryAmount(v), 0);
 
             doc.setFontSize(10);
             doc.setTextColor(100, 116, 139);
             doc.text(`Total Duties: ${filtered.length}`, 15, 76);
-            doc.text(`Total Payable: Rs. ${totalAmount.toLocaleString('en-IN')}`, 15, 84);
+            doc.text(`Total ${transactionFilter === 'Sell' ? 'Receivable' : 'Payable'}: Rs. ${totalAmount.toLocaleString('en-IN')}`, 15, 84);
             doc.text(`Vendor: ${ownerFilter}`, 15, 92);
 
             // 3. TABLE
@@ -286,7 +297,7 @@ const OutsideCars = () => {
                 `${v.model} - ${v.carNumber?.split('#')[0]}`,
                 v.guestName || v.property || 'Direct',
                 v.dutyType || 'Standard',
-                `Rs. ${Number(((v.transactionType === 'Buy' && v.buyAmount) ? v.buyAmount : v.dutyAmount) || 0).toLocaleString('en-IN')}`
+                `Rs. ${getEntryAmount(v).toLocaleString('en-IN')}`
             ]);
 
             autoTable(doc, {
@@ -356,62 +367,147 @@ const OutsideCars = () => {
             ownerName: ownerFilter !== 'All' ? ownerFilter : '',
             dutyAmount: '',
             dropLocation: '',
-            transactionType: 'Buy',
+            transactionType: transactionFilter || 'Buy',
+            workBasis: 'Fix Basis',
             date: defaultDate,
             isDuplicateToday: false
         });
+        setShowSuggestions(false);
+        setShowVendorSuggestions(false);
         setShowModal(true);
+    };
+
+    const getVehicleSuggestionPool = () => {
+        const seenNorm = new Set();
+        const fleetItems = [];
+        const outsideItems = [];
+
+        (companyVehicles || []).forEach(v => {
+            const plate = (v.carNumber?.split('#')[0] || v.carNumber || '').trim().toUpperCase();
+            const norm = normalizePlate(plate);
+            if (!norm || norm === 'OUTSIDECAR' || seenNorm.has(norm)) return;
+            seenNorm.add(norm);
+            fleetItems.push({
+                ...v,
+                plate,
+                normPlate: norm,
+                model: v.model || '',
+                ownerName: '',
+                isCompanyCar: true
+            });
+        });
+
+        const sortedOutside = [...(vehicles || [])].sort(
+            (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+        );
+        sortedOutside.forEach(v => {
+            const plate = (v.carNumber?.split('#')[0] || v.carNumber || '').trim().toUpperCase();
+            const norm = normalizePlate(plate);
+            if (!norm || norm === 'OUTSIDECAR' || seenNorm.has(norm)) return;
+            seenNorm.add(norm);
+            outsideItems.push({
+                ...v,
+                plate,
+                normPlate: norm,
+                model: v.model || '',
+                ownerName: (v.ownerName || '').trim(),
+                isCompanyCar: false
+            });
+        });
+
+        const isSell = (formData.transactionType || 'Buy') === 'Sell';
+        return isSell ? [...fleetItems, ...outsideItems] : [...outsideItems, ...fleetItems];
+    };
+
+    const updatePlateSuggestions = (rawVal) => {
+        const upVal = String(rawVal || '').toUpperCase();
+        const qNorm = normalizePlate(upVal);
+        const qTrim = upVal.trim();
+        const selectedVendorLower = (formData.ownerName || '').trim().toLowerCase();
+
+        const pool = getVehicleSuggestionPool();
+        let matches = qTrim
+            ? pool.filter(item =>
+                (qNorm && item.normPlate.includes(qNorm)) ||
+                item.plate.includes(qTrim) ||
+                (item.model && item.model.toUpperCase().includes(qTrim)) ||
+                (item.ownerName && item.ownerName.toUpperCase().includes(qTrim))
+            )
+            : pool;
+
+        if (selectedVendorLower) {
+            matches = [...matches].sort((a, b) => {
+                const aMatch = (a.ownerName || '').toLowerCase() === selectedVendorLower ? 0 : 1;
+                const bMatch = (b.ownerName || '').toLowerCase() === selectedVendorLower ? 0 : 1;
+                return aMatch - bMatch;
+            });
+        }
+
+        setSuggestions(matches.slice(0, 20));
+        setShowSuggestions(matches.length > 0);
+        return pool;
     };
 
     const handleCarNumberChange = (val) => {
         const upVal = val.toUpperCase();
         setFormData(prev => ({ ...prev, carNumber: upVal }));
-        
-        if (upVal.length > 1) {
-            const matches = [...vehicles, ...companyVehicles].filter(v => {
-                const plate = (v.carNumber?.split('#')[0] || v.carNumber || '').toUpperCase();
-                return plate.includes(upVal);
-            });
-            
-            // Remove duplicates (by plate number)
-            const uniqueMatches = [];
-            const seen = new Set();
-            matches.forEach(m => {
-                const plate = m.carNumber?.split('#')[0] || m.carNumber;
-                if (plate && !seen.has(plate)) {
-                    seen.add(plate);
-                    uniqueMatches.push(m);
-                }
-            });
 
-            setSuggestions(uniqueMatches.slice(0, 8)); // Limit to 8 suggestions
-            setShowSuggestions(true);
-
-            // Exact match auto-fill
-            const exactMatch = uniqueMatches.find(m => ((m.carNumber?.split('#')[0] || m.carNumber || '').toUpperCase() === upVal));
+        const pool = updatePlateSuggestions(upVal);
+        const qNorm = normalizePlate(upVal);
+        if (qNorm) {
+            const exactMatch = pool.find(m => m.normPlate === qNorm);
             if (exactMatch) {
                 setFormData(prev => ({
                     ...prev,
                     model: exactMatch.model || prev.model,
-                    ownerName: exactMatch.ownerName || prev.ownerName
+                    ownerName: !exactMatch.isCompanyCar ? (exactMatch.ownerName || prev.ownerName) : prev.ownerName
                 }));
             }
-        } else {
-            setSuggestions([]);
-            setShowSuggestions(false);
         }
     };
 
     const selectSuggestion = (v) => {
-        const plate = v.carNumber?.split('#')[0] || v.carNumber;
+        const plate = (v.plate || v.carNumber?.split('#')[0] || v.carNumber || '').trim().toUpperCase();
         setFormData(prev => ({
             ...prev,
             carNumber: plate,
             model: v.model || prev.model,
-            ownerName: v.ownerName || prev.ownerName
+            ownerName: !v.isCompanyCar ? (v.ownerName || prev.ownerName) : prev.ownerName
         }));
         setSuggestions([]);
         setShowSuggestions(false);
+    };
+
+    const updateVendorSuggestions = (rawVal) => {
+        const q = String(rawVal || '').trim().toLowerCase();
+        const qNorm = normalizePlate(rawVal);
+        let matches = q
+            ? vendorDirectory.filter(vnd =>
+                vnd.name.toLowerCase().includes(q) ||
+                (qNorm && vnd.plates.some(p => normalizePlate(p).includes(qNorm)))
+            )
+            : vendorDirectory;
+
+        if (q) {
+            matches = [...matches].sort((a, b) => {
+                const aPrefix = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+                const bPrefix = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+                return aPrefix - bPrefix || b.dutyCount - a.dutyCount || a.name.localeCompare(b.name);
+            });
+        }
+        setVendorSuggestions(matches.slice(0, 20));
+        setShowVendorSuggestions(matches.length > 0);
+    };
+
+    const handleVendorNameChange = (val) => {
+        setFormData(prev => ({ ...prev, ownerName: val }));
+        updateVendorSuggestions(val);
+    };
+
+    const selectVendorSuggestion = (vnd) => {
+        setFormData(prev => ({ ...prev, ownerName: vnd.name }));
+        setVendorSuggestions([]);
+        setShowVendorSuggestions(false);
     };
 
     const handleDelete = async (id) => {
@@ -483,32 +579,57 @@ const OutsideCars = () => {
                 });
             }
 
+            const submittedType = formData.transactionType || 'Buy';
+            const submittedDate = formData.date;
+
             setShowModal(false);
+            setShowSuggestions(false);
+            setShowVendorSuggestions(false);
             setEditMode(false);
             setSelectedId(null);
+            setTransactionFilter(submittedType);
+
+            if (ownerFilter !== 'All' && formData.ownerName?.trim().toLowerCase() !== ownerFilter?.trim().toLowerCase()) {
+                setOwnerFilter('All');
+            }
+            if (propertyFilter !== 'All' && formData.property?.trim().toLowerCase() !== propertyFilter?.trim().toLowerCase()) {
+                setPropertyFilter('All');
+            }
+            if (searchTerm) {
+                setSearchTerm('');
+            }
+            if (submittedDate && /^\d{4}-\d{2}-\d{2}$/.test(submittedDate)) {
+                if (viewMode !== 'monthly' || (fromDate && toDate && (submittedDate < fromDate || submittedDate > toDate))) {
+                    const [yStr, mStr] = submittedDate.split('-');
+                    const mNum = Number(mStr);
+                    const yNum = Number(yStr);
+                    setViewMode('monthly');
+                    setSelectedMonth(mNum);
+                    setSelectedYear(mNum < 4 ? yNum - 1 : yNum);
+                    setSelectedDay('All');
+                }
+            }
+
             setFormData({ ...formData, carNumber: '', dutyAmount: '', dropLocation: '', dutyType: '' });
-            fetchOutsideVehicles();
+            await fetchOutsideVehicles();
         } catch (err) {
             alert(err.response?.data?.message || 'Error processing duty');
         }
     };
 
     const handleEdit = (vehicle) => {
-        const isBuy = (vehicle.transactionType || 'Buy') === 'Buy';
-        const effectivePayout = (isBuy && vehicle.buyAmount !== undefined && vehicle.buyAmount !== null && Number(vehicle.buyAmount) > 0)
-            ? vehicle.buyAmount
-            : (vehicle.buyAmount !== undefined && vehicle.buyAmount !== null && vehicle.buyAmount !== ''
-                ? vehicle.buyAmount
-                : (vehicle.dutyAmount !== undefined && vehicle.dutyAmount !== null ? vehicle.dutyAmount : ''));
+        const amt = getEntryAmount(vehicle);
+        setShowSuggestions(false);
+        setShowVendorSuggestions(false);
 
         setFormData({
             carNumber: vehicle.carNumber?.split('#')[0] || '',
-            model: vehicle.model,
+            model: vehicle.model || '',
             property: vehicle.property || '',
-            dutyType: vehicle.dutyType,
-            ownerName: vehicle.ownerName,
-            dutyAmount: effectivePayout,
-            dropLocation: vehicle.dropLocation,
+            dutyType: vehicle.dutyType || '',
+            ownerName: vehicle.ownerName || '',
+            dutyAmount: amt > 0 ? amt : (vehicle.dutyAmount !== undefined && vehicle.dutyAmount !== null ? vehicle.dutyAmount : ''),
+            dropLocation: vehicle.dropLocation || '',
             transactionType: vehicle.transactionType || 'Buy',
             workBasis: vehicle.workBasis || 'Fix Basis',
             date: vehicle.carNumber?.split('#')[1] || toISTDateString(vehicle.createdAt)
@@ -620,16 +741,38 @@ const OutsideCars = () => {
         }
     };
 
-    const uniqueVendorsList = useMemo(() => {
-        const set = new Set();
+    const vendorDirectory = useMemo(() => {
+        const map = new Map();
+        const ensureVendor = (rawName) => {
+            const name = (rawName || '').trim();
+            if (!name) return null;
+            const key = name.toLowerCase();
+            if (!map.has(key)) {
+                map.set(key, { name, plates: new Set(), dutyCount: 0 });
+            }
+            return map.get(key);
+        };
         vehicles.forEach(v => {
-            if (v.ownerName?.trim()) set.add(v.ownerName.trim());
+            const entry = ensureVendor(v.ownerName);
+            if (entry) {
+                entry.dutyCount += 1;
+                const plate = v.carNumber?.split('#')[0]?.trim();
+                if (plate && normalizePlate(plate) !== 'OUTSIDECAR') {
+                    entry.plates.add(plate);
+                }
+            }
         });
         vendorPayments.forEach(p => {
-            if (p.vendorName?.trim()) set.add(p.vendorName.trim());
+            ensureVendor(p.vendorName);
         });
-        return Array.from(set).sort((a, b) => a.localeCompare(b));
+        return Array.from(map.values())
+            .map(item => ({ ...item, plates: Array.from(item.plates) }))
+            .sort((a, b) => b.dutyCount - a.dutyCount || a.name.localeCompare(b.name));
     }, [vehicles, vendorPayments]);
+
+    const uniqueVendorsList = useMemo(() => {
+        return vendorDirectory.map(v => v.name).sort((a, b) => a.localeCompare(b));
+    }, [vendorDirectory]);
 
     const fleetPlateSet = useMemo(() => {
         return new Set((companyVehicles || []).map(v => normalizePlate(v.carNumber)).filter(Boolean));
@@ -639,39 +782,49 @@ const OutsideCars = () => {
         return vehicles.filter(v => {
             const rawPlate = (v.carNumber?.split('#')[0] || '').trim();
             const cleanCarNumber = normalizePlate(rawPlate);
-            if (fleetPlateSet.has(cleanCarNumber)) return false;
+            if (fleetPlateSet.has(cleanCarNumber) && v.transactionType !== 'Sell') return false;
             // Ignore dummy OUTSIDE-CAR records with 0 payout
             const isDummyPlate = !cleanCarNumber || cleanCarNumber === 'OUTSIDECAR';
-            const isZeroAmt = (Number(v.buyAmount || 0) === 0) && (Number(v.dutyAmount || 0) === 0);
+            const isZeroAmt = (Number(v.buyAmount || 0) === 0) && (Number(v.dutyAmount || 0) === 0) && (Number(v.sellAmount || 0) === 0);
             if (isDummyPlate && isZeroAmt) return false;
             return true;
         });
     }, [vehicles, fleetPlateSet]);
 
-    const filtered = validOutsideVehicles.filter(v => {
-        const cleanCarNumber = v.carNumber?.split('#')[0] || '';
-        const matchesSearch = cleanCarNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            v.model?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            v.ownerName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            v.property?.toLowerCase().includes(searchTerm.toLowerCase());
+    const filteredWithoutTx = useMemo(() => {
+        const normSearch = normalizePlate(searchTerm);
+        return validOutsideVehicles.filter(v => {
+            const cleanCarNumber = v.carNumber?.split('#')[0] || '';
+            const matchesSearch = cleanCarNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                (normSearch && normalizePlate(cleanCarNumber).includes(normSearch)) ||
+                v.model?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                v.ownerName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                v.property?.toLowerCase().includes(searchTerm.toLowerCase());
 
-        const matchesOwner = ownerFilter === 'All' || v.ownerName?.trim() === ownerFilter?.trim();
-        const currentProperty = v.property?.trim().toLowerCase().replace(/\s+/g, ' ');
-        const filterProperty = propertyFilter === 'All' ? 'All' : propertyFilter.trim().toLowerCase().replace(/\s+/g, ' ');
-        const matchesProperty = propertyFilter === 'All' || currentProperty === filterProperty;
+            const matchesOwner = ownerFilter === 'All' || v.ownerName?.trim().toLowerCase() === ownerFilter?.trim().toLowerCase();
+            const currentProperty = v.property?.trim().toLowerCase().replace(/\s+/g, ' ');
+            const filterProperty = propertyFilter === 'All' ? 'All' : propertyFilter.trim().toLowerCase().replace(/\s+/g, ' ');
+            const matchesProperty = propertyFilter === 'All' || currentProperty === filterProperty;
 
-        // Date Range Logic
-        const rawTagDate = v.carNumber?.split('#')[1];
-        const dutyTagDateStr = (rawTagDate && /^\d{4}-\d{2}-\d{2}$/.test(rawTagDate))
-            ? rawTagDate
-            : toISTDateString(v.createdAt);
-        if (!dutyTagDateStr) return false;
+            // Date Range Logic
+            const rawTagDate = v.carNumber?.split('#')[1];
+            const dutyTagDateStr = (rawTagDate && /^\d{4}-\d{2}-\d{2}$/.test(rawTagDate))
+                ? rawTagDate
+                : toISTDateString(v.createdAt);
+            if (!dutyTagDateStr) return false;
 
-        const matchesDate = dutyTagDateStr >= fromDate && dutyTagDateStr <= toDate;
-        const matchesTransaction = (v.transactionType || 'Buy') === transactionFilter;
-        const matchesTab = activeTab === 'All' || v.workBasis === activeTab;
+            const matchesDate = dutyTagDateStr >= fromDate && dutyTagDateStr <= toDate;
+            const matchesTab = activeTab === 'All' || v.workBasis === activeTab;
 
-        return matchesSearch && matchesOwner && matchesProperty && matchesDate && matchesTransaction && matchesTab;
+            return matchesSearch && matchesOwner && matchesProperty && matchesDate && matchesTab;
+        });
+    }, [validOutsideVehicles, searchTerm, ownerFilter, propertyFilter, fromDate, toDate, activeTab]);
+
+    const buyTabCount = useMemo(() => filteredWithoutTx.filter(v => (v.transactionType || 'Buy') === 'Buy').length, [filteredWithoutTx]);
+    const sellTabCount = useMemo(() => filteredWithoutTx.filter(v => (v.transactionType || 'Buy') === 'Sell').length, [filteredWithoutTx]);
+
+    const filtered = filteredWithoutTx.filter(v => {
+        return (v.transactionType || 'Buy') === transactionFilter;
     }).sort((a, b) => {
         const rawA = a.carNumber?.split('#')[1];
         const dateA = (rawA && /^\d{4}-\d{2}-\d{2}$/.test(rawA)) ? rawA : toISTDateString(a.createdAt);
@@ -681,7 +834,7 @@ const OutsideCars = () => {
         return new Date(b.createdAt) - new Date(a.createdAt);
     });
 
-    const totalPayable = filtered.reduce((sum, v) => sum + (v ? (Number((v.transactionType === 'Buy' && v.buyAmount) ? v.buyAmount : v.dutyAmount) || 0) : 0), 0);
+    const totalPayable = filtered.reduce((sum, v) => sum + getEntryAmount(v), 0);
     const totalDutiesCount = filtered.length;
 
     // ── VENDOR AGGREGATES FOR OUTSIDE VENDOR LEDGER (DUTIES + PAYMENTS) ──
@@ -712,7 +865,7 @@ const OutsideCars = () => {
         validOutsideVehicles.forEach(v => {
             const vnd = getOrCreateVendor(v.ownerName);
             const isBuy = (v.transactionType || 'Buy') === 'Buy';
-            const amt = Number((isBuy && v.buyAmount) ? v.buyAmount : v.dutyAmount) || 0;
+            const amt = getEntryAmount(v);
             const denaAmt = isBuy ? amt : 0;
             const lenaAmt = !isBuy ? amt : 0;
 
@@ -722,7 +875,7 @@ const OutsideCars = () => {
             vnd.totalLena += lenaAmt;
 
             const rawPlate = v.carNumber?.split('#')[0];
-            if (rawPlate && !fleetPlateSet.has(normalizePlate(rawPlate))) {
+            if (rawPlate && (!fleetPlateSet.has(normalizePlate(rawPlate)) || v.transactionType === 'Sell')) {
                 vnd.vehicles.add(rawPlate);
             }
 
@@ -1043,7 +1196,7 @@ const OutsideCars = () => {
         const rawDate = v.carNumber?.split('#')[1];
         const dutyDate = (rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)) ? rawDate : toISTDateString(v.createdAt);
         if (owner && dutyDate >= fromDate && dutyDate <= toDate && (v.transactionType || 'Buy') === transactionFilter) {
-            acc[owner] = (acc[owner] || 0) + (Number((v.transactionType === 'Buy' && v.buyAmount) ? v.buyAmount : v.dutyAmount) || 0);
+            acc[owner] = (acc[owner] || 0) + getEntryAmount(v);
         }
         return acc;
     }, {});
@@ -1203,7 +1356,7 @@ const OutsideCars = () => {
                                     <circle className="stat-circle-bg" cx="50" cy="50" r="45" />
                                     <motion.circle className="stat-circle-progress payout-glow" cx="50" cy="50" r="45" stroke={theme.primary} initial={{ strokeDasharray: "283 283", strokeDashoffset: 283 }} animate={{ strokeDashoffset: 0 }} transition={{ duration: 1.5, ease: "easeOut" }} />
                                 </svg>
-                                <span style={{ fontSize: '7px', fontWeight: '950', color: theme.primary, letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '2px', position: 'relative', zIndex: 1 }}>Payout</span>
+                                <span style={{ fontSize: '7px', fontWeight: '950', color: theme.primary, letterSpacing: '1px', textTransform: 'uppercase', marginBottom: '2px', position: 'relative', zIndex: 1 }}>{transactionFilter === 'Sell' ? 'Receivable' : 'Payout'}</span>
                                 <span style={{ color: 'white', fontSize: 'clamp(10px, 2.5vw, 14px)', fontWeight: '950', position: 'relative', zIndex: 1 }}>₹{totalPayable.toLocaleString()}</span>
                             </motion.div>
 
@@ -1304,14 +1457,17 @@ const OutsideCars = () => {
                             ))}
                         </div>
                         <div style={{ display: 'flex', background: 'rgba(0,0,0,0.2)', padding: '4px', borderRadius: '14px', gap: '4px' }}>
-                            {['Buy', 'Sell'].map(t => (
-                                <button key={t} onClick={() => setTransactionFilter(t)} style={{
-                                    padding: '8px 16px', borderRadius: '10px', border: 'none', fontSize: '11px', fontWeight: '900', cursor: 'pointer',
-                                    background: transactionFilter === t ? (t === 'Buy' ? '#22c55e20' : '#ef444420') : 'transparent',
-                                    color: transactionFilter === t ? (t === 'Buy' ? '#22c55e' : '#ef4444') : 'rgba(255,255,255,0.3)',
-                                    transition: '0.3s'
-                                }}>{t}</button>
-                            ))}
+                            {['Buy', 'Sell'].map(t => {
+                                const count = t === 'Buy' ? buyTabCount : sellTabCount;
+                                return (
+                                    <button key={t} onClick={() => setTransactionFilter(t)} style={{
+                                        padding: '8px 16px', borderRadius: '10px', border: 'none', fontSize: '11px', fontWeight: '900', cursor: 'pointer',
+                                        background: transactionFilter === t ? (t === 'Buy' ? '#22c55e20' : '#ef444420') : 'transparent',
+                                        color: transactionFilter === t ? (t === 'Buy' ? '#22c55e' : '#ef4444') : 'rgba(255,255,255,0.45)',
+                                        transition: '0.3s'
+                                    }}>{t} ({count})</button>
+                                );
+                            })}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(0,0,0,0.3)', padding: '4px 8px', borderRadius: '14px', border: '1px solid rgba(255,255,255,0.08)' }}>
                             <button 
@@ -1403,7 +1559,7 @@ const OutsideCars = () => {
                                     {v.remarks && <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)', marginTop: '4px', fontStyle: 'italic' }}>{v.remarks}</div>}
                                 </td>
                                 <td style={{ padding: '16px 24px', textAlign: 'right' }}>
-                                    <div style={{ fontSize: '16px', fontWeight: '1000', color: '#10b981' }}>₹{((v.transactionType === 'Buy' && v.buyAmount) ? v.buyAmount : v.dutyAmount)?.toLocaleString()}</div>
+                                    <div style={{ fontSize: '16px', fontWeight: '1000', color: '#10b981' }}>₹{getEntryAmount(v).toLocaleString()}</div>
                                 </td>
                                 <td style={{ padding: '16px 24px', textAlign: 'right' }}>
                                     <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
@@ -1430,7 +1586,7 @@ const OutsideCars = () => {
                                 </div>
                             </div>
                             <div style={{ textAlign: 'right' }}>
-                                <div style={{ fontSize: '16px', fontWeight: '1000', color: '#10b981' }}>₹{((v.transactionType === 'Buy' && v.buyAmount) ? v.buyAmount : v.dutyAmount)?.toLocaleString()}</div>
+                                <div style={{ fontSize: '16px', fontWeight: '1000', color: '#10b981' }}>₹{getEntryAmount(v).toLocaleString()}</div>
                                 <span className={`badge-ext ${v.transactionType === 'Buy' ? 'bg-buy' : 'bg-sell'}`} style={{ fontSize: '6px', padding: '2px 6px' }}>{v.transactionType}</span>
                             </div>
                         </div>
@@ -2418,37 +2574,76 @@ const OutsideCars = () => {
                                 </div>
 
                                 <div className="form-grid-2" style={{ gap: '20px', marginBottom: '20px' }}>
-                                    <div className="premium-input-group">
+                                    <div className="premium-input-group" style={{ position: 'relative', zIndex: showSuggestions ? 50 : 1 }}>
                                         <label className="premium-label">Vehicle Plate *</label>
                                         <input 
                                             type="text" 
                                             className="premium-compact-input" 
                                             required 
+                                            autoComplete="off"
                                             value={formData.carNumber} 
                                             onChange={e => handleCarNumberChange(e.target.value)} 
-                                            onFocus={() => {
-                                                if (!formData.carNumber) {
-                                                    const uniqueMatches = [];
-                                                    const seen = new Set();
-                                                    [...vehicles, ...companyVehicles].forEach(m => {
-                                                        const plate = m.carNumber?.split('#')[0] || m.carNumber;
-                                                        if (plate && !seen.has(plate)) {
-                                                            seen.add(plate);
-                                                            uniqueMatches.push(m);
-                                                        }
-                                                    });
-                                                    setSuggestions(uniqueMatches.slice(0, 15));
-                                                    setShowSuggestions(uniqueMatches.length > 0);
-                                                }
-                                            }}
-                                            onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+                                            onFocus={() => updatePlateSuggestions(formData.carNumber)}
+                                            onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
                                             placeholder="RJ-XX-XX-XXXX" 
                                             style={{ height: '52px', textTransform: 'uppercase' }} 
                                         />
                                         <AnimatePresence>
                                             {showSuggestions && suggestions.length > 0 && (
-                                                <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} className="suggestions-dropdown" style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#1e293b', borderRadius: '12px', zIndex: 100, border: '1px solid rgba(255,255,255,0.1)', overflow: 'hidden' }}>
-                                                    {suggestions.map((s, i) => <div key={i} onClick={() => selectSuggestion(s)} style={{ padding: '10px 16px', cursor: 'pointer', borderBottom: '1px solid rgba(255,255,255,0.05)', color: 'white', fontSize: '13px' }}>{s.carNumber?.split('#')[0] || s.carNumber} {s.ownerName ? `(${s.ownerName})` : '(Company Car)'}</div>)}
+                                                <motion.div
+                                                    initial={{ opacity: 0, y: -5 }}
+                                                    animate={{ opacity: 1, y: 0 }}
+                                                    exit={{ opacity: 0, y: -5 }}
+                                                    className="suggestions-dropdown"
+                                                    style={{
+                                                        position: 'absolute',
+                                                        top: '100%',
+                                                        left: 0,
+                                                        right: 0,
+                                                        marginTop: '4px',
+                                                        maxHeight: '220px',
+                                                        overflowY: 'auto',
+                                                        background: '#0f172a',
+                                                        borderRadius: '12px',
+                                                        zIndex: 500,
+                                                        border: '1px solid rgba(56, 189, 248, 0.35)',
+                                                        boxShadow: '0 16px 40px rgba(0,0,0,0.85)'
+                                                    }}
+                                                >
+                                                    {suggestions.map((s, i) => (
+                                                        <div
+                                                            key={`${s.normPlate}-${i}`}
+                                                            onMouseDown={(e) => { e.preventDefault(); selectSuggestion(s); }}
+                                                            className="table-row-hover"
+                                                            style={{
+                                                                padding: '10px 14px',
+                                                                cursor: 'pointer',
+                                                                borderBottom: '1px solid rgba(255,255,255,0.06)',
+                                                                color: 'white',
+                                                                fontSize: '13px',
+                                                                display: 'flex',
+                                                                justifyContent: 'space-between',
+                                                                alignItems: 'center',
+                                                                gap: '8px'
+                                                            }}
+                                                        >
+                                                            <div>
+                                                                <span style={{ fontWeight: '800', fontFamily: 'ui-monospace, monospace' }}>{s.plate}</span>
+                                                                {s.model && <span style={{ marginLeft: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>• {s.model}</span>}
+                                                            </div>
+                                                            <span style={{
+                                                                fontSize: '10px',
+                                                                fontWeight: '800',
+                                                                padding: '2px 8px',
+                                                                borderRadius: '6px',
+                                                                background: s.isCompanyCar ? 'rgba(16, 185, 129, 0.15)' : 'rgba(56, 189, 248, 0.15)',
+                                                                color: s.isCompanyCar ? '#34d399' : '#38bdf8',
+                                                                whiteSpace: 'nowrap'
+                                                            }}>
+                                                                {s.isCompanyCar ? 'Company Fleet' : (s.ownerName || 'Outside')}
+                                                            </span>
+                                                        </div>
+                                                    ))}
                                                 </motion.div>
                                             )}
                                         </AnimatePresence>
@@ -2460,9 +2655,69 @@ const OutsideCars = () => {
                                 </div>
 
                                 <div className="form-grid-2" style={{ gap: '20px', marginBottom: '20px' }}>
-                                    <div className="premium-input-group">
+                                    <div className="premium-input-group" style={{ position: 'relative', zIndex: showVendorSuggestions ? 50 : 1 }}>
                                         <label className="premium-label">Vendor / Owner *</label>
-                                        <input type="text" className="premium-compact-input" required value={formData.ownerName} onChange={e => setFormData({ ...formData, ownerName: e.target.value })} placeholder="Vendor Name" style={{ height: '52px' }} />
+                                        <input
+                                            type="text"
+                                            className="premium-compact-input"
+                                            required
+                                            autoComplete="off"
+                                            value={formData.ownerName}
+                                            onChange={e => handleVendorNameChange(e.target.value)}
+                                            onFocus={() => updateVendorSuggestions(formData.ownerName)}
+                                            onBlur={() => setTimeout(() => setShowVendorSuggestions(false), 180)}
+                                            placeholder="Vendor Name"
+                                            style={{ height: '52px' }}
+                                        />
+                                        <AnimatePresence>
+                                            {showVendorSuggestions && vendorSuggestions.length > 0 && (
+                                                <motion.div
+                                                    initial={{ opacity: 0, y: -5 }}
+                                                    animate={{ opacity: 1, y: 0 }}
+                                                    exit={{ opacity: 0, y: -5 }}
+                                                    className="suggestions-dropdown"
+                                                    style={{
+                                                        position: 'absolute',
+                                                        top: '100%',
+                                                        left: 0,
+                                                        right: 0,
+                                                        marginTop: '4px',
+                                                        maxHeight: '220px',
+                                                        overflowY: 'auto',
+                                                        background: '#0f172a',
+                                                        borderRadius: '12px',
+                                                        zIndex: 500,
+                                                        border: '1px solid rgba(251, 191, 36, 0.35)',
+                                                        boxShadow: '0 16px 40px rgba(0,0,0,0.85)'
+                                                    }}
+                                                >
+                                                    {vendorSuggestions.map((vnd, i) => (
+                                                        <div
+                                                            key={`${vnd.name}-${i}`}
+                                                            onMouseDown={(e) => { e.preventDefault(); selectVendorSuggestion(vnd); }}
+                                                            className="table-row-hover"
+                                                            style={{
+                                                                padding: '10px 14px',
+                                                                cursor: 'pointer',
+                                                                borderBottom: '1px solid rgba(255,255,255,0.06)',
+                                                                color: 'white',
+                                                                fontSize: '13px',
+                                                                display: 'flex',
+                                                                justifyContent: 'space-between',
+                                                                alignItems: 'center',
+                                                                gap: '8px'
+                                                            }}
+                                                        >
+                                                            <span style={{ fontWeight: '800' }}>{vnd.name}</span>
+                                                            <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.5)', whiteSpace: 'nowrap' }}>
+                                                                {vnd.dutyCount > 0 ? `${vnd.dutyCount} duties` : 'Ledger vendor'}
+                                                                {vnd.plates.length > 0 ? ` • ${vnd.plates.slice(0, 2).join(', ')}${vnd.plates.length > 2 ? '…' : ''}` : ''}
+                                                            </span>
+                                                        </div>
+                                                    ))}
+                                                </motion.div>
+                                            )}
+                                        </AnimatePresence>
                                     </div>
                                     <div className="premium-input-group">
                                         <label className="premium-label">Transaction Type</label>
@@ -2493,7 +2748,7 @@ const OutsideCars = () => {
                                         </select>
                                     </div>
                                     <div className="premium-input-group">
-                                        <label className="premium-label">Payout Amount (₹) *</label>
+                                        <label className="premium-label">{formData.transactionType === 'Sell' ? 'Sell / Receivable Amount (₹) *' : 'Payout Amount (₹) *'}</label>
                                         <input type="number" className="premium-compact-input" required value={formData.dutyAmount} onChange={e => setFormData({ ...formData, dutyAmount: e.target.value })} placeholder="0.00" style={{ height: '52px', fontSize: '18px', fontWeight: '950', color: '#10b981' }} />
                                     </div>
                                 </div>
