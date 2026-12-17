@@ -747,18 +747,30 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
 
                 const drvId = rawDrvId ? String(rawDrvId) : (drvName ? 'custom' : '');
 
-                const isOutside = Boolean(
-                    drsItem?.isOutsideCar ||
-                    itinItem.isOutsideCar ||
-                    drsItem?.vendorName ||
-                    itinItem.ownerName ||
-                    (drsItem?.vendorPayout > 0) ||
-                    (itinItem.buyAmount > 0) ||
-                    drsItem?.customCarNumber === 'OUTSIDE-CAR' ||
-                    itinItem.vehicleNumber === 'OUTSIDE-CAR' ||
-                    drsItem?.vehicleId === 'custom' ||
-                    itinItem.vehicleId === 'custom'
+                const rawVehIdPre = (drsItem && (drsItem.vehicle?._id || drsItem.vehicle)) || itinItem.vehicleId || itinItem.vehicle?._id || itinItem.vehicle || '';
+                const vehNumPre = drsItem?.vehicle?.carNumber || drsItem?.customCarNumber || itinItem.vehicleNumber || itinItem.vehicle?.carNumber || itinItem.customCarNumber || '';
+                const matchedCompCarPre = matchFleetVehicle(rawVehIdPre, vehNumPre, currentVehicles);
+                const rawVendorPre = String(drsItem?.vendorName || itinItem.ownerName || itinItem.vendorName || '').trim();
+                const hasRealExternalDetails = Boolean(
+                    (rawVendorPre && !/^(outside\s*vendor|company)$/i.test(rawVendorPre)) ||
+                    (Number(drsItem?.vendorPayout) > 0) ||
+                    (Number(itinItem.buyAmount) > 0)
                 );
+
+                const isOutside = (matchedCompCarPre && !hasRealExternalDetails)
+                    ? false
+                    : Boolean(
+                        drsItem?.isOutsideCar ||
+                        itinItem.isOutsideCar ||
+                        drsItem?.vendorName ||
+                        itinItem.ownerName ||
+                        (drsItem?.vendorPayout > 0) ||
+                        (itinItem.buyAmount > 0) ||
+                        drsItem?.customCarNumber === 'OUTSIDE-CAR' ||
+                        itinItem.vehicleNumber === 'OUTSIDE-CAR' ||
+                        drsItem?.vehicleId === 'custom' ||
+                        itinItem.vehicleId === 'custom'
+                    );
 
                 let rawVehId = '';
                 let vehNum = '';
@@ -1386,13 +1398,21 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 carCounterByDate[dateKey] = (carCounterByDate[dateKey] || 0) + 1;
                 const carIdx = carCounterByDate[dateKey];
                 const dateDayNo = dStr && distinctDates.includes(dStr) ? (distinctDates.indexOf(dStr) + 1) : (d.dayNo || idx + 1);
+                const rawOwnerClean = String(d.ownerName || '').trim();
+                const hasRealExtVendor = Boolean(rawOwnerClean && !/^(outside\s*vendor|company)$/i.test(rawOwnerClean));
+                const hasRealBuy = d.buyAmount !== undefined && d.buyAmount !== '' && Number(d.buyAmount) > 0;
+                const candidateFleet = (hasRealExtVendor || hasRealBuy || d.vehicleId === 'custom')
+                    ? null
+                    : matchFleetVehicle(d.vehicleId, d.vehicleNumber, companyVehicles);
                 const isMarkedOutside = Boolean(
-                    d.isOutsideCar ||
-                    d.vehicleId === 'custom' ||
-                    (d.buyAmount !== undefined && d.buyAmount !== '' && Number(d.buyAmount) > 0) ||
-                    (d.ownerName && d.ownerName.trim() && !/^company/i.test(d.ownerName))
+                    !candidateFleet && (
+                        d.isOutsideCar ||
+                        d.vehicleId === 'custom' ||
+                        hasRealBuy ||
+                        hasRealExtVendor
+                    )
                 );
-                const matched = isMarkedOutside ? null : matchFleetVehicle(d.vehicleId, d.vehicleNumber, companyVehicles);
+                const matched = isMarkedOutside ? null : (candidateFleet || matchFleetVehicle(d.vehicleId, d.vehicleNumber, companyVehicles));
                 const isCompany = !isMarkedOutside && Boolean(matched);
                 const hasCustomPlate = Boolean(d.vehicleNumber?.trim() && d.vehicleNumber.trim() !== 'OUTSIDE-CAR');
                 const isOutside = isMarkedOutside || (!isCompany && hasCustomPlate);
