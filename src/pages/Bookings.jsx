@@ -1665,31 +1665,45 @@ export default function Bookings() {
                                                            if (dr) allDriversSet.add(dr);
                                                        });
 
+                                                       const drsCountByDate = {};
+                                                       drsArr.forEach(d => {
+                                                           const dKey = d.date ? toISTDateString(d.date) : 'unknown';
+                                                           if (dKey) drsCountByDate[dKey] = (drsCountByDate[dKey] || 0) + 1;
+                                                       });
+                                                       const hasPerDayMultipleCars = Object.values(drsCountByDate).some(c => c > 1);
                                                        const distinctVehicles = Array.from(allVehiclesSet).filter(v => v !== 'OUTSIDE-CAR');
                                                        const distinctDrivers = Array.from(allDriversSet);
-                                                       const hasMultipleCars = distinctVehicles.length > 1 || (Number(bkg.numberOfCars) > 1);
+                                                       const hasMultipleCars = distinctVehicles.length > 1 || hasPerDayMultipleCars || (Number(bkg.numberOfCars) > 1);
                                                        const hasMultipleDrivers = distinctDrivers.length > 1;
 
-                                                       // Calculate expected duties and pending count
+                                                       // Calculate expected duties and pending count per actual date
                                                        const bkgCarsCount = Math.max(1, Number(bkg.numberOfCars) || 1);
                                                        const sDate = bkg.travelStartDate ? new Date(bkg.travelStartDate) : null;
                                                        const eDate = bkg.travelEndDate ? new Date(bkg.travelEndDate) : sDate;
                                                        let tourDaysCount = 1;
+                                                       const activeDatesList = [];
                                                        if (sDate && eDate && !isNaN(sDate.getTime()) && !isNaN(eDate.getTime())) {
                                                            const sMid = new Date(sDate.getFullYear(), sDate.getMonth(), sDate.getDate());
                                                            const eMid = new Date(eDate.getFullYear(), eDate.getMonth(), eDate.getDate());
                                                            tourDaysCount = Math.max(1, Math.round((eMid - sMid) / 86400000) + 1);
+                                                           for (let di = 0; di < tourDaysCount; di++) {
+                                                               const cur = new Date(sMid);
+                                                               cur.setDate(cur.getDate() + di);
+                                                               const curYmd = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+                                                               if (!excludedSet.has(curYmd)) activeDatesList.push(curYmd);
+                                                           }
                                                        }
                                                        const sStr = bkg.travelStartDate ? toISTDateString(bkg.travelStartDate) : '';
                                                        const eStr = bkg.travelEndDate ? toISTDateString(bkg.travelEndDate) : sStr;
                                                        const excludedCount = Array.from(excludedSet).filter(d => (!sStr || d >= sStr) && (!eStr || d <= eStr)).length;
-                                                       const activeDaysCount = Math.max(1, tourDaysCount - excludedCount);
+                                                       const activeDaysCount = activeDatesList.length > 0 ? activeDatesList.length : Math.max(1, tourDaysCount - excludedCount);
+
                                                        const itinExpectedDuties = itinArr.length > 0
                                                             ? itinArr.reduce((sum, it) => sum + Math.max(1, Number(it.quantity || it.vehicleCount) || 1), 0)
                                                             : (activeDaysCount * bkgCarsCount);
-                                                        const totalExpectedDuties = Math.max(drsArr.length, itinExpectedDuties);
 
                                                        let pendingDutiesCount = 0;
+                                                       let totalExpectedDuties = drsArr.length;
                                                        if (drsArr.length > 0) {
                                                            drsArr.forEach(d => {
                                                                const hasCar = Boolean((d.vehicle && (d.vehicle.carNumber || d.vehicle._id)) || (d.customCarNumber && d.customCarNumber !== 'OUTSIDE-CAR'));
@@ -1699,10 +1713,14 @@ export default function Bookings() {
                                                                    pendingDutiesCount++;
                                                                }
                                                            });
-                                                           if (totalExpectedDuties > drsArr.length) {
-                                                               pendingDutiesCount += (totalExpectedDuties - drsArr.length);
+                                                           const coveredDatesSet = new Set(Object.keys(drsCountByDate).filter(k => k !== 'unknown'));
+                                                           const uncoveredDatesCount = activeDatesList.filter(dt => !coveredDatesSet.has(dt)).length;
+                                                           if (uncoveredDatesCount > 0) {
+                                                               pendingDutiesCount += uncoveredDatesCount;
+                                                               totalExpectedDuties += uncoveredDatesCount;
                                                            }
                                                        } else {
+                                                           totalExpectedDuties = Math.max(1, itinExpectedDuties);
                                                            pendingDutiesCount = totalExpectedDuties;
                                                        }
 

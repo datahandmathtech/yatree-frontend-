@@ -686,7 +686,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 if (usedDrsIds.has(String(dr._id))) return false;
                 const dDateStr = toAssignDateStr(dr.date);
                 return dDateStr && dDateStr === defaultDateStr;
-            });
+            }).sort((a, b) => (Number(a.carIndex) || 1) - (Number(b.carIndex) || 1));
 
             // Find all itinerary items for this exact date first; fall back to dayNo only for undated/unmatched items
             const itinByDate = existingItin.filter(it => toAssignDateStr(it.date) === defaultDateStr);
@@ -697,10 +697,16 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     return (!itDateStr || !finalDatesSet.has(itDateStr)) && Number(it.dayNo) === dayNo;
                 });
 
-            // How many cars should appear on this date based on day-wise itinerary quantity
+            // Per-date car count:
+            // - If DRS duties already exist for this date, use their exact count (never inflate from peak day's numberOfCars).
+            // - If DRS duties exist elsewhere on the booking (so per-day customization is active), unconfigured dates default to dayItinCars or 1.
+            // - Only fall back to global bkgCarsCount when no DRS duties exist on the booking yet.
             const dayItinCars = itinForThisDate.reduce((sum, it) => sum + Math.max(1, Number(it.quantity || it.vehicleCount) || 1), 0);
-            const dayExpectedCars = dayItinCars > 0 ? dayItinCars : bkgCarsCount;
-            const carsCountForDate = Math.max(drsForThisDate.length, dayExpectedCars, 1);
+            const carsCountForDate = drsForThisDate.length > 0
+                ? drsForThisDate.length
+                : (existingDrs.length > 0
+                    ? (dayItinCars > 0 ? dayItinCars : 1)
+                    : Math.max(1, dayItinCars > 0 ? dayItinCars : bkgCarsCount));
 
             for (let cIdx = 0; cIdx < carsCountForDate; cIdx++) {
                 let drsItem = drsForThisDate[cIdx];
@@ -801,8 +807,8 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 let amtVal = '';
                 if (drsItem?.revenue !== undefined && Number(drsItem.revenue) > 0) {
                     const existingRev = Number(drsItem.revenue);
-                    // If existing duty previously held the whole day's total amount and multiple cars are configured, normalize to per-car rate
-                    if (dayCars > 1 && dayTotalAmt > 0 && existingRev === dayTotalAmt && perCarRate > 0) {
+                    // Only normalize when a single existing duty still holds the multi-car day total
+                    if (drsForThisDate.length <= 1 && dayCars > 1 && dayTotalAmt > 0 && existingRev === dayTotalAmt && perCarRate > 0) {
                         amtVal = perCarRate;
                     } else {
                         amtVal = existingRev;
@@ -1373,8 +1379,12 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             });
 
             const companyVehicles = (vehiclesList || []).filter(v => !v.isOutsideCar);
+            const carCounterByDate = {};
             const normalizedItinerary = assignItinerary.map((d, idx) => {
                 const dStr = d.date ? String(d.date).slice(0, 10) : '';
+                const dateKey = dStr || `day_${d.dayNo || idx + 1}`;
+                carCounterByDate[dateKey] = (carCounterByDate[dateKey] || 0) + 1;
+                const carIdx = carCounterByDate[dateKey];
                 const dateDayNo = dStr && distinctDates.includes(dStr) ? (distinctDates.indexOf(dStr) + 1) : (d.dayNo || idx + 1);
                 const isMarkedOutside = Boolean(
                     d.isOutsideCar ||
@@ -1388,11 +1398,13 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 const isOutside = isMarkedOutside || (!isCompany && hasCustomPlate);
                 const hasDriver = Boolean(d.driverName?.trim() || (d.driverId && d.driverId !== 'custom'));
 
-                const { drsDutyObj: _unusedDrsObj, ...cleanDay } = d;
+                const { drsDutyObj: prevDrsObj, ...cleanDay } = d;
 
                 return {
                     ...cleanDay,
+                    drsDutyId: prevDrsObj?._id || null,
                     dayNo: dateDayNo,
+                    carIndex: carIdx,
                     duty: (d.duty || '').trim() || 'Local Sightseeing / Tour',
                     description: (d.duty || '').trim() || 'Local Sightseeing / Tour',
                     time: d.isApg ? 'APG' : (d.time || '09:00 AM'),
