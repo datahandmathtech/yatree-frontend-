@@ -60,15 +60,22 @@ const MONTHS = [
 ];
 
 const resolveReceiptUrl = (url) => {
-    if (!url) return '';
-    if (typeof url !== 'string') return '';
-    if (url.startsWith('/uploads/attendance/taxi-fleet-crm/')) {
-        return url.replace('/uploads/attendance/taxi-fleet-crm/', 'https://res.cloudinary.com/doaymwjki/image/upload/taxi-fleet-crm/');
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('/uploads/attendance/taxi-fleet-crm/')) {
+        return trimmed.replace('/uploads/attendance/taxi-fleet-crm/', 'https://res.cloudinary.com/doaymwjki/image/upload/taxi-fleet-crm/');
     }
-    if (url.startsWith('/uploads/taxi-fleet-crm/')) {
-        return url.replace('/uploads/taxi-fleet-crm/', 'https://res.cloudinary.com/doaymwjki/image/upload/taxi-fleet-crm/');
+    if (trimmed.startsWith('/uploads/taxi-fleet-crm/')) {
+        return trimmed.replace('/uploads/taxi-fleet-crm/', 'https://res.cloudinary.com/doaymwjki/image/upload/taxi-fleet-crm/');
     }
-    return url;
+    if (trimmed.startsWith('uploads/')) {
+        return `/${trimmed}`;
+    }
+    if (trimmed.startsWith('http://res.cloudinary.com')) {
+        return trimmed.replace('http://', 'https://');
+    }
+    return trimmed;
 };
 
 const BankBook = ({ initialTab = 'bank' }) => {
@@ -162,7 +169,8 @@ const BankBook = ({ initialTab = 'bank' }) => {
 
     const [showEditTxModal, setShowEditTxModal] = useState(false);
     const [editingTx, setEditingTx] = useState(null);
-    const [editTxFormData, setEditTxFormData] = useState({ amount: '', date: '', description: '', category: '', paymentMode: '', reference: '' });
+    const [editTxFormData, setEditTxFormData] = useState({ amount: '', date: '', description: '', vendorName: '', category: '', paymentMode: '', reference: '', paymentScreenshot: '' });
+    const [editTxReceiptFile, setEditTxReceiptFile] = useState(null);
     const [submittingEditTx, setSubmittingEditTx] = useState(false);
 
     const [showRevertModal, setShowRevertModal] = useState(false);
@@ -210,6 +218,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
         date: todayIST(),
         reference: '',
         description: '',
+        vendorName: '',
         guestName: '',
         driverName: '',
         bookingRef: '',
@@ -227,6 +236,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
         category: 'General Cash',
         reference: '',
         description: '',
+        vendorName: '',
         guestName: '',
         driverName: '',
         bookingRef: '',
@@ -625,13 +635,16 @@ const BankBook = ({ initialTab = 'bank' }) => {
                 formattedDate = String(tx.date).substring(0, 10);
             }
         }
+        setEditTxReceiptFile(null);
         setEditTxFormData({
             amount: tx.amount || '',
             date: formattedDate,
             description: tx.description || '',
+            vendorName: tx.vendorName || '',
             category: tx.category || '',
             paymentMode: tx.paymentMode || '',
-            reference: tx.reference || ''
+            reference: tx.reference || '',
+            paymentScreenshot: tx.paymentScreenshot || tx.receiptPhoto || ''
         });
         setShowEditTxModal(true);
     };
@@ -640,9 +653,22 @@ const BankBook = ({ initialTab = 'bank' }) => {
         e.preventDefault();
         setSubmittingEditTx(true);
         try {
-            await axios.put(`/api/banks/transactions/${editingTx._id}`, editTxFormData);
+            let finalScreenshot = editTxFormData.paymentScreenshot || '';
+            if (editTxReceiptFile && typeof editTxReceiptFile !== 'string') {
+                const uploadData = new FormData();
+                uploadData.append('file', editTxReceiptFile);
+                const uploadRes = await axios.post('/api/admin/upload', uploadData, {
+                    headers: { 'Content-Type': 'multipart/form-data' }
+                });
+                finalScreenshot = uploadRes.data?.url || uploadRes.data?.secure_url || finalScreenshot;
+            }
+            await axios.put(`/api/banks/transactions/${editingTx._id}`, {
+                ...editTxFormData,
+                paymentScreenshot: finalScreenshot
+            });
             setShowEditTxModal(false);
             setEditingTx(null);
+            setEditTxReceiptFile(null);
             await fetchBankAccounts();
             await fetchBankTransactions();
         } catch (err) {
@@ -813,6 +839,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
                 date: cashFormData.date || todayIST(),
                 reference: cashFormData.reference,
                 description: cashFormData.description || (cashFormData.guestName ? `Mr. ${cashFormData.guestName.replace(/^(Mr\.?|Mrs\.?|Ms\.?)\s*/i, '')}` : ''),
+                vendorName: cashFormData.vendorName || '',
                 guestName: cashFormData.guestName,
                 driverName: cashFormData.driverName,
                 bookingRef: cashFormData.bookingRef || null,
@@ -932,11 +959,12 @@ const BankBook = ({ initialTab = 'bank' }) => {
             category: tx.category || 'General Cash',
             reference: tx.reference || '',
             description: tx.description || '',
+            vendorName: tx.vendorName || '',
             guestName: gName,
             driverName: tx.driverName || (tx.driverRef?.name) || '',
             bookingRef: tx.bookingRef?._id || tx.bookingRef || '',
             clientId: tx.client?._id || tx.client || '',
-            receiptPhoto: tx.receiptPhoto || ''
+            receiptPhoto: tx.receiptPhoto || tx.paymentScreenshot || ''
         });
         setShowEditCashModal(true);
     };
@@ -949,7 +977,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
             if (editCashReceiptFile && typeof editCashReceiptFile !== 'string') {
                 const uploadData = new FormData();
                 uploadData.append('file', editCashReceiptFile);
-                const uploadRes = await axios.post('/api/upload', uploadData, {
+                const uploadRes = await axios.post('/api/admin/upload', uploadData, {
                     headers: { 'Content-Type': 'multipart/form-data' }
                 });
                 finalReceiptPhoto = uploadRes.data?.url || uploadRes.data?.secure_url || '';
@@ -1492,6 +1520,20 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                                 <td style={{ padding: '16px 20px', fontSize: '12px', color: 'rgba(255,255,255,0.7)' }}>
                                                     <div style={{ fontWeight: '600', color: '#e2e8f0' }}>{tx.category || 'General'}</div>
                                                     <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)' }}>{tx.paymentMode}</div>
+                                                    {tx.vendorName && (
+                                                        <div style={{
+                                                            marginTop: '3px',
+                                                            fontSize: '11.5px',
+                                                            fontWeight: '700',
+                                                            color: '#fbbf24',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: '4px'
+                                                        }}>
+                                                            <span style={{ opacity: 0.75, fontSize: '10px', textTransform: 'uppercase' }}>Party:</span>
+                                                            <span>{tx.vendorName}</span>
+                                                        </div>
+                                                    )}
                                                     {formatTourDate(tx) && (
                                                         <div style={{
                                                             marginTop: '4px',
@@ -1514,10 +1556,10 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                                     {tx.reference || '-'}
                                                 </td>
                                                 <td style={{ padding: '16px 20px', textAlign: 'center' }}>
-                                                    {tx.paymentScreenshot ? (
+                                                    {(tx.paymentScreenshot || tx.receiptPhoto) ? (
                                                         <button
                                                             type="button"
-                                                            onClick={() => setPreviewImageUrl(tx.paymentScreenshot)}
+                                                            onClick={() => setPreviewImageUrl(tx.paymentScreenshot || tx.receiptPhoto)}
                                                             style={{
                                                                 background: 'rgba(34, 197, 94, 0.1)',
                                                                 border: '1px solid rgba(34, 197, 94, 0.3)',
@@ -1544,7 +1586,26 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                                 <td style={{ padding: '16px 20px', fontSize: '14px', fontWeight: '800', textAlign: 'right', color: '#f87171' }}>
                                                     {!isIn ? `₹${(tx.amount || 0).toLocaleString('en-IN')}` : '-'}
                                                 </td>
-                                                <td style={{ padding: '16px 20px', textAlign: 'center', display: 'flex', gap: '10px', justifyContent: 'center' }}>
+                                                <td style={{ padding: '16px 20px', textAlign: 'center', display: 'flex', gap: '10px', justifyContent: 'center', alignItems: 'center' }}>
+                                                    <button
+                                                        type="button"
+                                                        disabled={!(tx.paymentScreenshot || tx.receiptPhoto)}
+                                                        onClick={() => (tx.paymentScreenshot || tx.receiptPhoto) && setPreviewImageUrl(tx.paymentScreenshot || tx.receiptPhoto)}
+                                                        style={{
+                                                            background: (tx.paymentScreenshot || tx.receiptPhoto) ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
+                                                            border: (tx.paymentScreenshot || tx.receiptPhoto) ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid transparent',
+                                                            color: (tx.paymentScreenshot || tx.receiptPhoto) ? '#38bdf8' : 'rgba(255,255,255,0.2)',
+                                                            cursor: (tx.paymentScreenshot || tx.receiptPhoto) ? 'pointer' : 'not-allowed',
+                                                            padding: '5px',
+                                                            borderRadius: '6px',
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center'
+                                                        }}
+                                                        title={(tx.paymentScreenshot || tx.receiptPhoto) ? 'View Bill / Receipt' : 'No Receipt Photo'}
+                                                    >
+                                                        <Eye size={16} />
+                                                    </button>
                                                     <button
                                                         type="button"
                                                         onClick={() => openEditTxModal(tx)}
@@ -2139,6 +2200,20 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                                     }}>
                                                         {tx.category || 'General Cash'}
                                                     </span>
+                                                    {tx.vendorName && (
+                                                        <div style={{
+                                                            marginTop: '5px',
+                                                            fontSize: '11.5px',
+                                                            fontWeight: '700',
+                                                            color: '#fbbf24',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: '4px'
+                                                        }}>
+                                                            <span style={{ opacity: 0.75, fontSize: '10px', textTransform: 'uppercase' }}>Party:</span>
+                                                            <span>{tx.vendorName}</span>
+                                                        </div>
+                                                    )}
                                                     {formatTourDate(tx) && (
                                                         <div style={{
                                                             marginTop: '6px',
@@ -2173,10 +2248,10 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                                     {tx.reference || '-'}
                                                 </td>
                                                 <td style={{ padding: '16px 20px', textAlign: 'center' }}>
-                                                    {tx.receiptPhoto ? (
+                                                    {(tx.receiptPhoto || tx.paymentScreenshot) ? (
                                                         <button
                                                             type="button"
-                                                            onClick={() => setPreviewImageUrl(tx.receiptPhoto)}
+                                                            onClick={() => setPreviewImageUrl(tx.receiptPhoto || tx.paymentScreenshot)}
                                                             style={{
                                                                 background: 'rgba(16, 185, 129, 0.1)',
                                                                 border: '1px solid rgba(16, 185, 129, 0.3)',
@@ -2206,7 +2281,26 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                                 <td style={{ padding: '16px 20px', fontSize: '14px', fontWeight: '900', textAlign: 'right', color: (rowBalance ?? 0) >= 0 ? '#38bdf8' : '#f87171' }}>
                                                     ₹{(rowBalance ?? 0).toLocaleString('en-IN')}
                                                 </td>
-                                                <td style={{ padding: '16px 20px', textAlign: 'center', display: 'flex', gap: '10px', justifyContent: 'center' }}>
+                                                <td style={{ padding: '16px 20px', textAlign: 'center', display: 'flex', gap: '10px', justifyContent: 'center', alignItems: 'center' }}>
+                                                    <button
+                                                        type="button"
+                                                        disabled={!(tx.receiptPhoto || tx.paymentScreenshot)}
+                                                        onClick={() => (tx.receiptPhoto || tx.paymentScreenshot) && setPreviewImageUrl(tx.receiptPhoto || tx.paymentScreenshot)}
+                                                        style={{
+                                                            background: (tx.receiptPhoto || tx.paymentScreenshot) ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
+                                                            border: (tx.receiptPhoto || tx.paymentScreenshot) ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid transparent',
+                                                            color: (tx.receiptPhoto || tx.paymentScreenshot) ? '#38bdf8' : 'rgba(255,255,255,0.2)',
+                                                            cursor: (tx.receiptPhoto || tx.paymentScreenshot) ? 'pointer' : 'not-allowed',
+                                                            padding: '5px',
+                                                            borderRadius: '6px',
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center'
+                                                        }}
+                                                        title={(tx.receiptPhoto || tx.paymentScreenshot) ? 'View Bill / Receipt' : 'No Receipt Photo'}
+                                                    >
+                                                        <Eye size={16} />
+                                                    </button>
                                                     <button
                                                         type="button"
                                                         onClick={() => openEditCashModal(tx)}
@@ -3071,6 +3165,17 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                 </div>
 
                                 <div>
+                                    <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Vendor / Party Name (Optional)</label>
+                                    <input
+                                        type="text"
+                                        placeholder="e.g. Jamnalal / HP Pump"
+                                        value={cashFormData.vendorName || ''}
+                                        onChange={e => setCashFormData({ ...cashFormData, vendorName: e.target.value })}
+                                        style={darkInputStyle}
+                                    />
+                                </div>
+
+                                <div>
                                     <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Driver Name (Optional)</label>
                                     <input
                                         type="text"
@@ -3319,6 +3424,17 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                 </div>
 
                                 <div>
+                                    <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Vendor / Party Name (Optional)</label>
+                                    <input
+                                        type="text"
+                                        placeholder="e.g. Jamnalal / HP Pump"
+                                        value={editCashFormData.vendorName || ''}
+                                        onChange={e => setEditCashFormData({ ...editCashFormData, vendorName: e.target.value })}
+                                        style={darkInputStyle}
+                                    />
+                                </div>
+
+                                <div>
                                     <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Driver Name (Optional)</label>
                                     <input
                                         type="text"
@@ -3427,6 +3543,16 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                     />
                                 </div>
                                 <div>
+                                    <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Vendor / Party Name (Optional)</label>
+                                    <input
+                                        type="text"
+                                        placeholder="e.g. Jamnalal / HP Pump"
+                                        value={editTxFormData.vendorName || ''}
+                                        onChange={e => setEditTxFormData({ ...editTxFormData, vendorName: e.target.value })}
+                                        style={darkInputStyle}
+                                    />
+                                </div>
+                                <div>
                                     <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>UTR / Reference No</label>
                                     <input
                                         type="text"
@@ -3442,6 +3568,14 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                         value={editTxFormData.description}
                                         onChange={e => setEditTxFormData({ ...editTxFormData, description: e.target.value })}
                                         style={{ ...darkInputStyle, resize: 'none' }}
+                                    />
+                                </div>
+                                <div>
+                                    <ImageUploader
+                                        file={editTxReceiptFile || editTxFormData.paymentScreenshot}
+                                        onChange={setEditTxReceiptFile}
+                                        label="Receipt / Bill Photo (Optional)"
+                                        color="#38bdf8"
                                     />
                                 </div>
                                 <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>

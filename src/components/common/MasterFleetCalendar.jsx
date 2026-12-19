@@ -2,12 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import axios from '../../api/axios';
 import {
     Calendar as CalendarIcon, ChevronLeft, ChevronRight, Download, RefreshCw,
-    Car, CheckCircle2, AlertCircle, Info, ExternalLink, X, Plus, Filter, Search, User, Package, Eye
+    Car, CheckCircle2, AlertCircle, Info, ExternalLink, X, Plus, Filter, Search, User, Package, Eye, Wallet
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { todayIST, toISTDateString, parseTimeToMinutes } from '../../utils/istUtils';
 import AssignDriverModal from './AssignDriverModal';
 import DutySlipModal from './DutySlipModal';
+import ClientLedgerDrawer from './ClientLedgerDrawer';
 
 const MASTER_FLEET_ORDER = [
     { model: 'Ciaz', number: '0160', displayName: 'Ciaz 0160', fullReg: 'RJ-27-TB-0160' },
@@ -113,11 +114,12 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
     const [assigningBooking, setAssigningBooking] = useState(null);
     const [showAssignDriverModal, setShowAssignDriverModal] = useState(false);
     const [viewingDutySlip, setViewingDutySlip] = useState(null);
+    const [ledgerBooking, setLedgerBooking] = useState(null);
 
-    const handleOpenAssignment = async (targetDuty = null) => {
+    const resolveBookingForCell = async (targetDuty = null) => {
         let bkg = null;
         const primaryDuty = targetDuty || selectedCellData?.slot?.duties?.[0];
-        const bkgId = (!targetDuty && packageBookingId) ? packageBookingId : primaryDuty?.bookingId;
+        const bkgId = (!targetDuty && (selectedCellData?.packageBookingId || packageBookingId)) ? (selectedCellData?.packageBookingId || packageBookingId) : primaryDuty?.bookingId;
         const bkgRef = primaryDuty?.bookingRef?._id || primaryDuty?.bookingRef;
         const clientName = primaryDuty?.clientName;
 
@@ -136,22 +138,36 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
             try {
                 const res = await axios.get(`/api/bookings/${selectedCompany._id}`);
                 const allB = Array.isArray(res.data) ? res.data : (res.data?.bookings || []);
-                bkg = allB.find(b => 
+                bkg = allB.find(b =>
                     (bkgId && (b.bookingId === bkgId || b.clientCode === bkgId)) ||
                     (bkgRef && String(b._id) === String(bkgRef)) ||
                     (clientName && (b.clientName || '').trim().toLowerCase() === clientName.trim().toLowerCase())
                 );
             } catch (e) {
-                console.error('Failed to fetch full bookings for assignment modal', e);
+                console.error('Failed to fetch full bookings for modal action', e);
             }
         }
+        return bkg;
+    };
 
+    const handleOpenAssignment = async (targetDuty = null) => {
+        const bkg = await resolveBookingForCell(targetDuty);
         if (bkg) {
             setAssigningBooking(bkg);
             setShowAssignDriverModal(true);
             setSelectedCellData(null);
         } else {
             alert('Booking information could not be found for this assignment.');
+        }
+    };
+
+    const handleOpenAccounts = async (targetDuty = null) => {
+        const bkg = await resolveBookingForCell(targetDuty);
+        if (bkg) {
+            setSelectedCellData(null);
+            setLedgerBooking(bkg);
+        } else {
+            alert('Booking account information could not be found for this entry.');
         }
     };
 
@@ -2454,6 +2470,31 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                                     </button>
                                 )}
 
+                                {/* Accounts Button - open Client / Booking Accounts Ledger */}
+                                {(packageBookingId || selectedCellData?.slot?.duties?.some(d => d.bookingId || d.bookingRef || d.clientName)) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenAccounts()}
+                                        style={{
+                                            padding: '8px 18px',
+                                            borderRadius: '10px',
+                                            background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
+                                            border: 'none',
+                                            color: '#ffffff',
+                                            fontWeight: '800',
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)'
+                                        }}
+                                        title="View Booking Accounts & Payment Ledger"
+                                    >
+                                        <Wallet size={15} />
+                                        <span>Accounts</span>
+                                    </button>
+                                )}
+
                                 {onNavigateToDRS && (
                                     <button
                                         onClick={() => {
@@ -2530,6 +2571,15 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                         });
                         fetchMonthData();
                     }}
+                />
+            )}
+
+            {/* BOOKING ACCOUNTS / CLIENT LEDGER DRAWER */}
+            {ledgerBooking && (
+                <ClientLedgerDrawer
+                    booking={ledgerBooking}
+                    onClose={() => setLedgerBooking(null)}
+                    onEntryUpdated={() => fetchMonthData()}
                 />
             )}
         </div>

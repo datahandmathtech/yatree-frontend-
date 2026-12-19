@@ -495,6 +495,31 @@ const FuelPage = () => {
 
     const handleEdit = (entry) => {
         setEditingId(entry._id);
+        const isOtherMode = entry.paymentSource === 'Others' || entry.paymentSource === 'Other' || entry.paymentMode === 'Others' || entry.paymentMode === 'Other' || String(entry.paymentMode || '').toLowerCase().includes('personal');
+        const isGuestSource = entry.paymentSource?.toLowerCase().includes('guest') || entry.paymentBy === 'Guest';
+        const resolvedBankName = entry.bankAccount?.bankName || entry.bankName || '';
+        const hasBank = !isOtherMode && !isGuestSource && (
+            Boolean(entry.bankAccount?._id || entry.bankAccount) ||
+            Boolean(resolvedBankName) ||
+            entry.paymentChannel === 'Bank' ||
+            (entry.paymentMode && !String(entry.paymentMode).toLowerCase().includes('cash'))
+        );
+
+        let resolvedBankId = entry.bankAccount?._id || (typeof entry.bankAccount === 'string' ? entry.bankAccount : '');
+        if (hasBank && !resolvedBankId && resolvedBankName && bankAccounts.length > 0) {
+            const matchedBank = bankAccounts.find(b => (b.bankName || '').trim().toLowerCase() === resolvedBankName.trim().toLowerCase());
+            if (matchedBank) resolvedBankId = matchedBank._id;
+        }
+        if (hasBank && !resolvedBankId && bankAccounts.length > 0) {
+            resolvedBankId = bankAccounts[0]._id;
+        }
+
+        const resolvedMode = isOtherMode
+            ? 'Others'
+            : hasBank
+                ? (entry.paymentMode && !String(entry.paymentMode).toLowerCase().includes('cash') ? entry.paymentMode : 'Bank Transfer')
+                : 'Cash';
+
         setFormData({
             vehicleId: entry.vehicle?._id || '',
             fuelType: entry.fuelType || 'Diesel',
@@ -504,9 +529,9 @@ const FuelPage = () => {
             rate: entry.rate || '',
             odometer: entry.odometer || '',
             stationName: entry.stationName || '',
-            paymentMode: entry.paymentMode || (entry.bankAccount ? 'Bank Transfer' : 'Cash'),
-            paymentSource: entry.paymentSource || 'Office',
-            bankAccountId: entry.bankAccount?._id || entry.bankAccount || '',
+            paymentMode: resolvedMode,
+            paymentSource: isOtherMode ? 'Others' : (entry.paymentSource || 'Office'),
+            bankAccountId: hasBank ? resolvedBankId : '',
             paymentBy: entry.paymentBy || '',
             client: entry.client?._id || entry.client || '',
             drsDuty: entry.drsDuty?._id || entry.drsDuty || '',
@@ -593,6 +618,8 @@ const FuelPage = () => {
             driver: entry.driver || '',
             fuelType: entry.fuelType || 'Diesel',
             paymentSource: ps,
+            paymentMode: ps === 'Others' ? 'Others' : 'Cash',
+            bankAccountId: '',
             paymentBy: isGuestSource ? (entry.paymentBy || '') : '',
             client: '',
             drsDuty: '',
@@ -1456,27 +1483,55 @@ const FuelPage = () => {
                                             </div>
                                         </td>
                                         <td style={{ padding: '15px 20px', color: 'rgba(255,255,255,0.7)', fontSize: '14px', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                                            <span style={{
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: '6px',
-                                                background: e.paymentSource?.toLowerCase().includes('guest') ? 'rgba(59, 130, 246, 0.12)' : 'rgba(16, 185, 129, 0.12)',
-                                                color: e.paymentSource?.toLowerCase().includes('guest') ? '#60a5fa' : '#34d399',
-                                                border: e.paymentSource?.toLowerCase().includes('guest') ? '1px solid rgba(59, 130, 246, 0.25)' : '1px solid rgba(16, 185, 129, 0.25)',
-                                                padding: '3px 9px',
-                                                borderRadius: '7px',
-                                                fontSize: '11px',
-                                                fontWeight: '800'
-                                            }}>
-                                                <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: e.paymentSource?.toLowerCase().includes('guest') ? '#60a5fa' : '#34d399' }}></span>
-                                                {e.paymentSource?.toLowerCase().includes('guest') ? 'Guest' : 'Office'}
-                                            </span>
-                                            {e.paymentBy && (
-                                                <div style={{ fontSize: '12px', marginTop: '5px', color: 'rgba(255,255,255,0.65)', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                                                    <User size={11} color="rgba(255,255,255,0.4)" />
-                                                    <span>{formatPayerName(e.paymentBy)}</span>
-                                                </div>
-                                            )}
+                                            {(() => {
+                                                const isGuest = e.paymentSource?.toLowerCase().includes('guest');
+                                                const isOther = e.paymentSource === 'Others' || e.paymentSource === 'Other' || e.paymentMode === 'Others' || e.paymentMode === 'Other' || String(e.paymentMode || '').toLowerCase().includes('personal');
+                                                const bankLabel = e.bankAccount?.bankName || e.bankName || '';
+                                                const isBank = !isGuest && !isOther && (Boolean(e.bankAccount || bankLabel) || e.paymentChannel === 'Bank' || (e.paymentMode && !String(e.paymentMode).toLowerCase().includes('cash')));
+                                                return (
+                                                    <>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                                            <span style={{
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '6px',
+                                                                background: isGuest ? 'rgba(59, 130, 246, 0.12)' : (isOther ? 'rgba(168, 85, 247, 0.12)' : 'rgba(16, 185, 129, 0.12)'),
+                                                                color: isGuest ? '#60a5fa' : (isOther ? '#c084fc' : '#34d399'),
+                                                                border: isGuest ? '1px solid rgba(59, 130, 246, 0.25)' : (isOther ? '1px solid rgba(168, 85, 247, 0.25)' : '1px solid rgba(16, 185, 129, 0.25)'),
+                                                                padding: '3px 9px',
+                                                                borderRadius: '7px',
+                                                                fontSize: '11px',
+                                                                fontWeight: '800'
+                                                            }}>
+                                                                <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: isGuest ? '#60a5fa' : (isOther ? '#c084fc' : '#34d399') }}></span>
+                                                                {isGuest ? 'Guest' : (isOther ? 'Others' : 'Office')}
+                                                            </span>
+                                                            {!isGuest && !isOther && (
+                                                                <span style={{
+                                                                    display: 'inline-flex',
+                                                                    alignItems: 'center',
+                                                                    gap: '4px',
+                                                                    background: isBank ? 'rgba(56, 189, 248, 0.14)' : 'rgba(16, 185, 129, 0.12)',
+                                                                    color: isBank ? '#38bdf8' : '#10b981',
+                                                                    border: isBank ? '1px solid rgba(56, 189, 248, 0.3)' : '1px solid rgba(16, 185, 129, 0.25)',
+                                                                    padding: '3px 8px',
+                                                                    borderRadius: '7px',
+                                                                    fontSize: '11px',
+                                                                    fontWeight: '800'
+                                                                }}>
+                                                                    {isBank ? `🏦 ${bankLabel || e.paymentMode || 'Bank'}` : '💵 Cash'}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {e.paymentBy && (
+                                                            <div style={{ fontSize: '12px', marginTop: '5px', color: 'rgba(255,255,255,0.65)', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                                                <User size={11} color="rgba(255,255,255,0.4)" />
+                                                                <span>{formatPayerName(e.paymentBy)}</span>
+                                                            </div>
+                                                        )}
+                                                    </>
+                                                );
+                                            })()}
                                         </td>
                                         <td style={{ padding: '15px 25px' }}>
                                             <div style={{ color: 'white', fontWeight: '950', fontSize: '18px' }}>₹{e.amount.toLocaleString()}</div>
@@ -1586,8 +1641,26 @@ const FuelPage = () => {
                                 </div>
 
                                 <div style={{ marginBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                                         <span style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '4px', background: e.fuelType === 'Electric' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(245, 158, 11, 0.1)', color: e.fuelType === 'Electric' ? '#10b981' : (e.fuelType === 'Diesel' ? 'var(--primary)' : 'var(--primary)'), fontWeight: '800', textTransform: 'uppercase' }}>{e.fuelType}</span>
+                                        {(() => {
+                                            const isGuest = e.paymentSource?.toLowerCase().includes('guest');
+                                            const isOther = e.paymentSource === 'Others' || e.paymentSource === 'Other' || e.paymentMode === 'Others' || e.paymentMode === 'Other';
+                                            const bankLabel = e.bankAccount?.bankName || e.bankName || '';
+                                            const isBank = !isGuest && !isOther && (Boolean(e.bankAccount || bankLabel) || e.paymentChannel === 'Bank' || (e.paymentMode && !String(e.paymentMode).toLowerCase().includes('cash')));
+                                            return (
+                                                <span style={{
+                                                    fontSize: '10px',
+                                                    padding: '2px 7px',
+                                                    borderRadius: '4px',
+                                                    background: isGuest ? 'rgba(59, 130, 246, 0.14)' : (isOther ? 'rgba(168, 85, 247, 0.14)' : (isBank ? 'rgba(56, 189, 248, 0.14)' : 'rgba(16, 185, 129, 0.14)')),
+                                                    color: isGuest ? '#60a5fa' : (isOther ? '#c084fc' : (isBank ? '#38bdf8' : '#10b981')),
+                                                    fontWeight: '800'
+                                                }}>
+                                                    {isGuest ? 'Guest' : (isOther ? 'Others' : (isBank ? `🏦 ${bankLabel || 'Bank'}` : '💵 Cash'))}
+                                                </span>
+                                            );
+                                        })()}
                                         <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.4)' }}>• {e.stationName || 'Local Station'}</span>
                                     </div>
                                 </div>
