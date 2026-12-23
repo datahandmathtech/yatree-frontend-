@@ -97,6 +97,80 @@ const formatDayMonth = (dateVal) => {
     }
 };
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const parseIstCalendarParts = (dateVal) => {
+    if (!dateVal) return null;
+    const str = toISTDateString(dateVal);
+    if (!str || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return null;
+    const [y, m, d] = str.split('-').map(Number);
+    const utcDate = new Date(Date.UTC(y, m - 1, d));
+    return {
+        year: y,
+        monthIdx: m - 1,
+        day: d,
+        monthLabel: SHORT_MONTHS[m - 1] || '',
+        weekday: SHORT_DAYS[utcDate.getUTCDay()] || '',
+        iso: str
+    };
+};
+
+const formatShortDateLabel = (dateVal) => {
+    const p = parseIstCalendarParts(dateVal);
+    return p ? `${p.day} ${p.monthLabel}` : '--';
+};
+
+const formatFullDateLabel = (dateVal) => {
+    const p = parseIstCalendarParts(dateVal);
+    return p ? `${p.day} ${p.monthLabel} ${p.year}` : '--';
+};
+
+const formatWeekdayShort = (dateVal) => {
+    const p = parseIstCalendarParts(dateVal);
+    return p ? p.weekday : '';
+};
+
+const formatTourRangeLabel = (dutiesList = [], fallbackDateStr = '') => {
+    const parts = (dutiesList || [])
+        .map(d => parseIstCalendarParts(d?.date))
+        .filter(Boolean)
+        .sort((a, b) => a.iso.localeCompare(b.iso));
+    if (parts.length === 0) {
+        const fb = parseIstCalendarParts(fallbackDateStr);
+        return fb ? `${fb.day} ${fb.monthLabel} ${fb.year}` : '--';
+    }
+    const first = parts[0];
+    const last = parts[parts.length - 1];
+    if (first.iso === last.iso) return `${first.day} ${first.monthLabel} ${first.year}`;
+    if (first.year === last.year && first.monthIdx === last.monthIdx) {
+        return `${first.day}–${last.day} ${first.monthLabel} ${first.year}`;
+    }
+    if (first.year === last.year) {
+        return `${first.day} ${first.monthLabel}–${last.day} ${last.monthLabel} ${first.year}`;
+    }
+    return `${first.day} ${first.monthLabel} ${first.year}–${last.day} ${last.monthLabel} ${last.year}`;
+};
+
+const isOutsideDutyCar = (duty, ownFleetCols = []) => {
+    if (!duty) return false;
+    if (
+        duty.vehicleSource === 'External' ||
+        duty.isOutsourced ||
+        duty.isOutsideCar ||
+        duty.vehicle?.isOutsideCar ||
+        Boolean(duty.vendorName || duty.ownerName)
+    ) {
+        return true;
+    }
+    if (duty.customCarNumber && !duty.vehicle?._id) {
+        const last4 = String(duty.customCarNumber).replace(/[^0-9]/g, '').slice(-4);
+        const matchesOwn = last4 && ownFleetCols.some(fc => fc.number === last4);
+        if (!matchesOwn) return true;
+    }
+    return false;
+};
+
 export default function MasterFleetCalendar({ selectedCompany, theme = { primary: '#0ea5e9' }, onNavigateToDRS }) {
     // Current date in IST
     const todayStr = todayIST(); // 'YYYY-MM-DD'
@@ -115,6 +189,7 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
     const [showAssignDriverModal, setShowAssignDriverModal] = useState(false);
     const [viewingDutySlip, setViewingDutySlip] = useState(null);
     const [ledgerBooking, setLedgerBooking] = useState(null);
+    const [selectedModalRowIdx, setSelectedModalRowIdx] = useState(0);
 
     const resolveBookingForCell = async (targetDuty = null) => {
         let bkg = null;
@@ -395,10 +470,15 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                             itinerary: it.duty || it.description || 'Confirmed Tour',
                             dayNo: it.dayNo || (itIdx + 1),
                             revenue: rev,
-                            driver: it.driverName ? { name: it.driverName } : col.currentDriver,
+                            driver: it.driverName ? { name: it.driverName, mobile: it.driverMobile || col.currentDriver?.mobile || '' } : col.currentDriver,
                             customDriverName: it.driverName || col.currentDriver?.name || '',
+                            driverMobile: it.driverMobile || col.currentDriver?.mobile || '',
                             vehicle: { carNumber: it.vehicleNumber || col.fullReg },
                             customCarNumber: it.vehicleNumber || col.fullReg,
+                            vendorName: it.vendorName || it.ownerName || '',
+                            ownerName: it.ownerName || it.vendorName || '',
+                            isOutsourced: Boolean(it.isOutsourced || it.isOutsideCar || it.vendorName || it.ownerName),
+                            isOutsideCar: Boolean(it.isOutsourced || it.isOutsideCar || it.vendorName || it.ownerName),
                             status: 'Confirmed'
                         };
                         slot.revenue += rev;
@@ -671,8 +751,15 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                         revenue: Number(it.amount || 0),
                         status: 'Confirmed',
                         bookingId: bkgId,
-                        driver: { name: it.driverName || selectedCellData.vehicle?.currentDriver?.name || 'Driver' },
-                        vehicle: { carNumber: it.vehicleNumber || selectedCellData.vehicle?.fullReg || selectedCellData.vehicle?.number }
+                        bookingRef: matchingBkg,
+                        driver: { name: it.driverName || selectedCellData.vehicle?.currentDriver?.name || 'Driver', mobile: it.driverMobile || selectedCellData.vehicle?.currentDriver?.mobile || '' },
+                        driverMobile: it.driverMobile || selectedCellData.vehicle?.currentDriver?.mobile || '',
+                        vehicle: { carNumber: it.vehicleNumber || selectedCellData.vehicle?.fullReg || selectedCellData.vehicle?.number },
+                        customCarNumber: it.vehicleNumber || selectedCellData.vehicle?.fullReg || selectedCellData.vehicle?.number || '',
+                        vendorName: it.vendorName || it.ownerName || '',
+                        ownerName: it.ownerName || it.vendorName || '',
+                        isOutsourced: Boolean(it.isOutsourced || it.isOutsideCar || it.vendorName || it.ownerName),
+                        isOutsideCar: Boolean(it.isOutsourced || it.isOutsideCar || it.vendorName || it.ownerName)
                     };
                 });
 
@@ -829,6 +916,18 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
     const totalPackageFare = isTableDutyView
         ? modalTableDuties.reduce((acc, d) => acc + Number(d.revenue || d.totalAmount || 0), 0)
         : 0;
+
+    useEffect(() => {
+        if (!selectedCellData) {
+            setSelectedModalRowIdx(0);
+            return;
+        }
+        const list = selectedCellData.isOS
+            ? [...(selectedCellData.osDuties || [])].sort((a, b) => parseDutyTimeToMinutes(a.time) - parseDutyTimeToMinutes(b.time))
+            : (isPackageView ? selectedPackageDuties : sortedSlotDuties);
+        const matchIdx = list.findIndex(d => d?.date && toISTDateString(d.date) === selectedCellData.dateStr);
+        setSelectedModalRowIdx(matchIdx >= 0 ? matchIdx : 0);
+    }, [selectedCellData, isPackageView, selectedPackageDuties, sortedSlotDuties]);
 
     // Resolve driver strictly from the clicked cell/date/vehicle first (fixes multi-day car/driver switches like Mr. Rai 9836 on 06-07)
     const clickedCarLast4 = String(selectedCellData?.vehicle?.number || '').replace(/[^0-9]/g, '').slice(-4);
@@ -1882,647 +1981,488 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
             </div>
 
             {/* DETAIL MODAL WHEN A CELL IS CLICKED (STAYS FIRMLY UNTIL CLOSED) */}
+            <style>{`
+                .mfc-dialog{background:#111b2d;color:#f5f7fc;width:min(1110px,96vw);max-width:none;max-height:92vh;padding:0;border:1px solid #35435a;border-radius:20px;box-shadow:0 30px 95px rgba(0,0,0,0.55);display:flex;flex-direction:column;overflow:hidden;font-family:'DM Sans','Inter',sans-serif}
+                .mfc-hd,.mfc-ft{padding:16px 26px;background:#162237;display:flex;align-items:center;gap:12px}
+                .mfc-hd{border-bottom:1px solid #2c394f}
+                .mfc-ft{border-top:1px solid #2c394f;font-size:14px;flex-wrap:wrap}
+                .mfc-hd img{width:34px;height:34px;object-fit:contain;border-radius:9px;background:#fff;padding:2px}
+                .mfc-hd strong{font-size:19px;letter-spacing:-0.8px;color:#fff}
+                .mfc-hd em{font-style:normal;color:#ffc53a}
+                .mfc-crumb{border-left:1px solid #425069;padding-left:16px;margin-left:4px;font-size:14px;color:#a9b8cf}
+                .mfc-push{margin-left:auto}
+                .mfc-btn{background:#1c293e;color:#f5f7fc;border:1px solid #354159;border-radius:9px;padding:9px 15px;font-weight:700;font-size:13.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:filter 0.15s ease}
+                .mfc-btn:hover{filter:brightness(1.18)}
+                .mfc-btn:focus-visible{outline:2px solid #ffc53a}
+                .mfc-primary{background:#ffc53a;color:#191913;border-color:#ffc53a}
+                .mfc-assign{background:#1c293e;border-color:#5b4322;color:#ffd27a}
+                .mfc-accounts{background:#1c293e;border-color:#354f7a;color:#92caff}
+                .mfc-slip-btn{background:rgba(16,185,129,0.16);border-color:rgba(16,185,129,0.45);color:#5ee0bd}
+                .mfc-close{padding:7px;display:grid;place-items:center}
+                .mfc-inside{padding:24px 28px 20px;overflow-y:auto;flex:1}
+                .mfc-item{display:flex;align-items:center;gap:12px}
+                .mfc-line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+                .mfc-h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-0.8px;color:#f5f7fc}
+                .mfc-h2{margin:0;font-size:18px;font-weight:700;letter-spacing:-0.3px;color:#f5f7fc}
+                .mfc-muted{color:#a9b8cf;font-size:13px}
+                .mfc-info{margin-top:8px;gap:8px 14px;color:#a9b8cf;font-size:14px}
+                .mfc-info a{color:#92caff;text-decoration:none}
+                .mfc-info a:hover{text-decoration:underline}
+                .mfc-money{text-align:right;white-space:nowrap}
+                .mfc-money b{display:block;color:#ffc53a;font-size:28px;font-weight:800;line-height:1.15;margin-top:2px}
+                .mfc-bar{margin:24px 0 13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+                .mfc-tag{font-size:12px;font-weight:700;border-radius:6px;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;color:#5ee0bd;background:#103a38;white-space:nowrap}
+                .mfc-tag:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+                .mfc-tag.os{color:#ffca58;background:#40301e}
+                .mfc-tag.mix{color:#bdaeff;background:#2b2850}
+                .mfc-table{border:1px solid #314058;border-radius:13px;overflow:hidden}
+                .mfc-grid{display:grid;grid-template-columns:1.08fr .8fr 2.25fr 1.75fr 1.45fr .85fr;align-items:center;gap:10px;padding:15px 18px;border-top:1px solid #2c394f;font-size:14px}
+                .mfc-grid>:last-child{text-align:right}
+                .mfc-head{font-size:11px;letter-spacing:1px;color:#b6c4da;text-transform:uppercase;font-weight:700;background:#202e44;border-top:0;padding-block:12px}
+                .mfc-row{background:#142035;position:relative;cursor:pointer;transition:background 0.15s ease}
+                .mfc-row:hover{background:#192942}
+                .mfc-row.mfc-selected,.mfc-row.mfc-selected:hover{background:#192e47;box-shadow:inset 3px 0 #63baff}
+                .mfc-date{text-align:left;font-weight:600;color:#f5f7fc}
+                .mfc-date small{display:block;margin-top:3px;font-weight:400;color:#a9b8cf;font-size:12.5px}
+                .mfc-time{color:#c1cee1;font-weight:500}
+                .mfc-duty{line-height:1.45;font-weight:700;color:#f5f7fc}
+                .mfc-duty small{display:block;margin-top:3px;font-weight:500;color:#92caff;font-size:12px}
+                .mfc-fleet b{display:block;margin:4px 0 0;white-space:nowrap;color:#f5f7fc}
+                .mfc-fleet small{display:block;margin-top:3px;font-size:12px}
+                .mfc-vendor{color:#ffd27a}
+                .mfc-driver{display:flex;flex-direction:column;gap:3px}
+                .mfc-driver a,.mfc-driver-name{display:block;font-weight:700;color:#f5f7fc;text-decoration:none}
+                .mfc-driver a:hover{text-decoration:underline}
+                .mfc-driver small{display:block;margin-top:2px;font-weight:400;color:#92caff;font-size:12.5px}
+                .mfc-row-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}
+                .mfc-mini-btn{padding:2px 7px;border-radius:5px;font-size:10.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:4px;border:1px solid}
+                .mfc-rate{font-size:16px;font-weight:700;color:#f5f7fc;white-space:nowrap}
+                .mfc-meta{display:flex;flex-wrap:wrap;gap:10px 24px;margin-top:16px}
+                .mfc-meta b{color:#e5ecf7;margin-left:6px}
+                @media(max-width:880px){
+                    .mfc-inside{padding:18px}
+                    .mfc-head{display:none}
+                    .mfc-table{border:none;overflow:visible}
+                    .mfc-row{grid-template-columns:1fr 1fr 1fr;margin-bottom:10px;border:1px solid #2c394f;border-radius:10px;padding:14px;gap:12px 6px}
+                    .mfc-duty{grid-column:1/-1;grid-row:2}
+                    .mfc-rate{grid-area:1/3}
+                    .mfc-fleet{grid-column:span 2}
+                    .mfc-driver{text-align:right;align-items:flex-end}
+                    .mfc-time{text-align:center}
+                    .mfc-bar{margin-top:18px}
+                    .mfc-ft{padding:14px;gap:8px}
+                    .mfc-ft .mfc-btn{flex:1;justify-content:center;padding:10px 8px;white-space:nowrap}
+                    .mfc-chosen{width:100%}
+                    .mfc-money b{font-size:22px}
+                    .mfc-h1{font-size:22px}
+                    .mfc-crumb{display:none}
+                }
+                @media(max-width:520px){
+                    .mfc-inside{padding:14px}
+                    .mfc-item{flex-wrap:wrap}
+                    .mfc-money{display:flex;align-items:center;width:100%;justify-content:space-between;text-align:left}
+                    .mfc-bar .mfc-push{margin-left:0}
+                    .mfc-bar .mfc-h2{width:100%}
+                    .mfc-ft .mfc-btn{font-size:12px}
+                    .mfc-hd{padding:12px 14px}
+                }
+            `}</style>
             <AnimatePresence>
-                {selectedCellData && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        onClick={() => setSelectedCellData(null)}
-                        style={{
-                            position: 'fixed',
-                            inset: 0,
-                            background: 'rgba(0, 0, 0, 0.75)',
-                            backdropFilter: 'blur(8px)',
-                            display: 'flex',
-                            justifyContent: 'center',
-                            alignItems: 'center',
-                            zIndex: 99999,
-                            padding: '20px'
-                        }}
-                    >
+                {selectedCellData && (() => {
+                    const activeDuties = selectedCellData.isOS
+                        ? sortedOsDuties
+                        : (isTableDutyView ? modalTableDuties : []);
+                    const showUnifiedTable = selectedCellData.isOS || isTableDutyView;
+                    const safeSelectedIdx = activeDuties.length > 0
+                        ? Math.min(selectedModalRowIdx, activeDuties.length - 1)
+                        : 0;
+                    const activeSelectedDuty = activeDuties[safeSelectedIdx] || activeDuties[0] || null;
+
+                    const activeTotal = selectedCellData.isOS
+                        ? (selectedCellData.osAmount || activeDuties.reduce((s, d) => s + Number(d.revenue || d.totalAmount || 0), 0))
+                        : totalPackageFare;
+
+                    const classifiedRows = activeDuties.map((d) => ({
+                        duty: d,
+                        isOutside: selectedCellData.isOS ? true : isOutsideDutyCar(d, fleetColumns)
+                    }));
+                    const ownCount = classifiedRows.filter(r => !r.isOutside).length;
+                    const outsideCount = classifiedRows.filter(r => r.isOutside).length;
+
+                    const uniqueGuestNames = [...new Set(activeDuties.map(d => (d.clientName || '').trim()).filter(Boolean))];
+                    const heroTitle = selectedCellData.isOS
+                        ? `Outside Vehicles (${activeDuties.length})`
+                        : (uniqueGuestNames.length > 0
+                            ? uniqueGuestNames.join(' · ')
+                            : (selectedCellData.vehicle?.displayName || 'Vehicle Status'));
+
+                    const guestPhone = activeSelectedDuty?.mobileNumber || activeDuties.find(d => d.mobileNumber)?.mobileNumber || '';
+                    const cleanTelGuest = guestPhone ? String(guestPhone).replace(/[^\d+]/g, '') : '';
+
+                    const fleetMixClass = (ownCount > 0 && outsideCount > 0) ? 'mix' : (outsideCount > 0 ? 'os' : '');
+                    const fleetMixLabel = (ownCount > 0 && outsideCount > 0)
+                        ? 'Mixed fleet'
+                        : (outsideCount > 0 ? 'Outside fleet' : 'Own fleet');
+
+                    const unitWord = (count) => (isPackageView ? (count === 1 ? 'day' : 'days') : (count === 1 ? 'duty' : 'duties'));
+
+                    const uniqueHotels = [...new Set(activeDuties.map(d => (d.hotel || d.pickupPoint || '').trim()).filter(v => v && v !== '-'))];
+                    const hotelSummary = uniqueHotels.length > 0 ? uniqueHotels.join(', ') : '-';
+
+                    const rawCheckOut = activeSelectedDuty?.cOut
+                        || activeSelectedDuty?.checkOut
+                        || activeSelectedDuty?.bookingRef?.travelEndDate
+                        || activeDuties.find(d => d?.bookingRef?.travelEndDate)?.bookingRef?.travelEndDate
+                        || (isPackageView && activeDuties.length > 0 ? activeDuties[activeDuties.length - 1]?.date : null);
+                    const checkOutSummary = rawCheckOut ? formatFullDateLabel(rawCheckOut) : null;
+
+                    const headerRightLabel = packageBookingId
+                        ? `Booking #${packageBookingId}`
+                        : (selectedCellData.isOS
+                            ? `${selectedCellData.dayOfWeek}, ${selectedCellData.formattedDate}`
+                            : `${selectedCellData.vehicle?.model || ''} ${selectedCellData.vehicle?.number || ''} · ${selectedCellData.formattedDate}`);
+
+                    const selectedFooterLabel = activeSelectedDuty
+                        ? `Selected · ${formatWeekdayShort(activeSelectedDuty.date || selectedCellData.dateStr)}, ${formatShortDateLabel(activeSelectedDuty.date || selectedCellData.dateStr)}`
+                        : `${selectedCellData.dayOfWeek}, ${selectedCellData.formattedDate}`;
+
+                    const slipCandidateDuties = activeDuties.length > 0 ? activeDuties : (selectedCellData?.slot?.duties || []);
+                    const slipDuties = slipCandidateDuties.filter(d => d?.dutySlip?.status === 'Opened' || d?.dutySlip?.status === 'Closed');
+                    const targetSlipDuty = (activeSelectedDuty && (activeSelectedDuty.dutySlip?.status === 'Opened' || activeSelectedDuty.dutySlip?.status === 'Closed'))
+                        ? activeSelectedDuty
+                        : (slipDuties.find(d => d.date && toISTDateString(d.date) === selectedCellData?.dateStr) || slipDuties[0] || null);
+                    const isClosedSlip = targetSlipDuty?.dutySlip?.status === 'Closed';
+
+                    const canAssign = Boolean(
+                        packageBookingId ||
+                        activeSelectedDuty?.bookingId ||
+                        activeSelectedDuty?.bookingRef ||
+                        selectedCellData?.slot?.duties?.some(d => d.bookingId || d.bookingRef)
+                    );
+                    const canAccounts = Boolean(
+                        canAssign ||
+                        activeSelectedDuty?.clientName ||
+                        selectedCellData?.slot?.duties?.some(d => d.clientName)
+                    );
+
+                    return (
                         <motion.div
-                            initial={{ scale: 0.95, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            exit={{ scale: 0.95, opacity: 0 }}
-                            onClick={(e) => e.stopPropagation()}
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            onClick={() => setSelectedCellData(null)}
                             style={{
-                                background: '#1e293b',
-                                border: '1px solid rgba(255, 255, 255, 0.15)',
-                                borderRadius: '18px',
-                                width: '100%',
-                                maxWidth: isTableDutyView ? '1080px' : '650px',
-                                maxHeight: '88vh',
-                                overflow: 'hidden',
+                                position: 'fixed',
+                                inset: 0,
+                                background: 'rgba(4, 9, 22, 0.72)',
+                                backdropFilter: 'blur(6px)',
                                 display: 'flex',
-                                flexDirection: 'column',
-                                boxShadow: '0 25px 50px rgba(0, 0, 0, 0.5)',
-                                transition: 'max-width 0.2s ease'
+                                justifyContent: 'center',
+                                alignItems: 'center',
+                                zIndex: 99999,
+                                padding: '16px'
                             }}
                         >
-                            {/* Modal Header */}
-                            <div style={{
-                                padding: '16px 22px',
-                                background: 'rgba(0, 0, 0, 0.3)',
-                                borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center'
-                            }}>
-                                <div>
-                                    <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '800', letterSpacing: '1px' }}>
-                                        {selectedCellData.dayOfWeek.toUpperCase()}, {selectedCellData.formattedDate} • FLEET MASTER DETAILS
-                                    </div>
-                                    <div style={{ fontSize: '18px', fontWeight: '900', color: '#ffffff', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                        {selectedCellData.isOS ? (
-                                            <span>Outside Vehicles (OS) Duties</span>
-                                        ) : (
-                                            <>
-                                                <span>🚗 {selectedCellData.vehicle?.model} {selectedCellData.vehicle?.number}</span>
-                                                <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: '600' }}>
-                                                    ({selectedCellData.vehicle?.fullReg})
-                                                </span>
-                                            </>
-                                        )}
-
-                                        {isPackageView ? (
-                                            <span style={{
-                                                fontSize: '11px',
-                                                fontWeight: '900',
-                                                padding: '3px 8px',
-                                                borderRadius: '6px',
-                                                background: 'linear-gradient(135deg, #eab308 0%, #ca8a04 100%)',
-                                                color: '#000000',
-                                                letterSpacing: '0.5px'
-                                            }}>
-                                                MULTI-DAY TOUR ({selectedPackageDuties.length} DAYS)
-                                            </span>
-                                        ) : isDayDutiesTableView && sortedSlotDuties.length > 1 ? (
-                                            <span style={{
-                                                fontSize: '11px',
-                                                fontWeight: '900',
-                                                padding: '3px 8px',
-                                                borderRadius: '6px',
-                                                background: 'linear-gradient(135deg, #eab308 0%, #ca8a04 100%)',
-                                                color: '#000000',
-                                                letterSpacing: '0.5px'
-                                            }}>
-                                                {sortedSlotDuties.length} DUTIES ASSIGNED
-                                            </span>
-                                        ) : null}
-                                    </div>
+                            <motion.div
+                                initial={{ scale: 0.96, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                exit={{ scale: 0.96, opacity: 0 }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="mfc-dialog"
+                            >
+                                {/* Modal Header */}
+                                <div className="mfc-hd">
+                                    <img src="/logos.png" alt="LogKaro" />
+                                    <strong>Log<em>Karo</em></strong>
+                                    <span className="mfc-crumb">Master Calendar　/</span>
+                                    <b style={{ color: '#f5f7fc' }}>{headerRightLabel}</b>
+                                    <button
+                                        type="button"
+                                        className="mfc-btn mfc-push mfc-close"
+                                        aria-label="Close booking details"
+                                        onClick={() => setSelectedCellData(null)}
+                                    >
+                                        <X size={18} />
+                                    </button>
                                 </div>
 
-                                <button
-                                    onClick={() => setSelectedCellData(null)}
-                                    style={{
-                                        background: 'rgba(255, 255, 255, 0.08)',
-                                        border: 'none',
-                                        color: '#ffffff',
-                                        borderRadius: '50%',
-                                        width: '32px',
-                                        height: '32px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        cursor: 'pointer'
-                                    }}
-                                >
-                                    <X size={18} />
-                                </button>
-                            </div>
-
-                            {/* Modal Body: List of Duties or Status */}
-                            <div style={{ padding: '20px', overflowY: 'auto', flex: 1 }}>
-                                {selectedCellData.isOS ? (
-                                    <div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '16px', padding: '10px 14px', background: 'rgba(192, 132, 252, 0.1)', borderRadius: '10px', border: '1px solid rgba(192, 132, 252, 0.3)' }}>
-                                            <span style={{ fontSize: '13px', fontWeight: '700', color: '#e2e8f0' }}>Total OS Duties:</span>
-                                            <span style={{ fontSize: '15px', fontWeight: '900', color: '#c084fc' }}>₹{(selectedCellData.osAmount || 0).toLocaleString('en-IN')}</span>
-                                        </div>
-
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                            {sortedOsDuties.map((duty, idx) => {
-                                                const isFirstDuty = idx === 0;
-                                                return (
-                                                    <div key={duty._id || idx} style={{
-                                                        background: isFirstDuty ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.03)',
-                                                        border: isFirstDuty ? '1.5px solid #10b981' : '1px solid rgba(255, 255, 255, 0.08)',
-                                                        borderRadius: '12px',
-                                                        padding: '14px',
-                                                        position: 'relative',
-                                                        boxShadow: isFirstDuty ? '0 0 15px rgba(16, 185, 129, 0.15)' : 'none'
-                                                    }}>
-                                                        {/* Top Chronological Order Header */}
-                                                        <div style={{
-                                                            display: 'flex',
-                                                            justifyContent: 'space-between',
-                                                            alignItems: 'center',
-                                                            marginBottom: '10px',
-                                                            padding: '6px 12px',
-                                                            borderRadius: '8px',
-                                                            background: isFirstDuty
-                                                                ? 'linear-gradient(90deg, #059669, #10b981)'
-                                                                : 'rgba(192, 132, 252, 0.25)',
-                                                            color: '#ffffff'
-                                                        }}>
-                                                            <span style={{ fontSize: '11px', fontWeight: '900', letterSpacing: '0.3px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                                {isFirstDuty ? '⭐ #1 FIRST DUTY (EARLIEST)' : `⚡ OS DUTY #${idx + 1}`}
-                                                            </span>
-                                                            <span style={{ fontSize: '12px', fontWeight: '950', background: 'rgba(0,0,0,0.35)', padding: '2px 8px', borderRadius: '5px' }}>
-                                                                ⏰ {duty.time || 'Time Not Set'}
-                                                            </span>
-                                                        </div>
-
-                                                        {/* Event Badge if applicable */}
-                                                        {duty.eventId && (
-                                                            <div style={{
-                                                                display: 'inline-flex',
-                                                                alignItems: 'center',
-                                                                gap: '4px',
-                                                                background: '#8b5cf6',
-                                                                color: '#ffffff',
-                                                                fontSize: '10px',
-                                                                fontWeight: '800',
-                                                                padding: '2px 8px',
-                                                                borderRadius: '4px',
-                                                                marginBottom: '8px'
-                                                            }}>
-                                                                🎉 Event Duty
-                                                            </div>
-                                                        )}
-
-                                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                                                            <div>
-                                                                <div style={{ fontSize: '15px', fontWeight: '800', color: '#ffffff' }}>
-                                                                    {duty.clientName || 'Guest'}
-                                                                </div>
-                                                                {duty.mobileNumber && (
-                                                                    <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-                                                                        📞 {duty.mobileNumber}
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                            <span style={{ fontSize: '15px', fontWeight: '900', color: '#4ade80' }}>
-                                                                ₹{(duty.revenue || duty.totalAmount || 0).toLocaleString('en-IN')}
-                                                            </span>
-                                                        </div>
-
-                                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px', color: '#cbd5e1', marginTop: '10px', padding: '8px 12px', background: 'rgba(0, 0, 0, 0.25)', borderRadius: '8px' }}>
-                                                            <div><strong>Car:</strong> {duty.customCarNumber || duty.vehicle?.carNumber || duty.carType || 'Market Car'}</div>
-                                                            <div><strong>Driver:</strong> <span style={{ color: '#fbbf24', fontWeight: 'bold' }}>{duty.customDriverName || duty.driver?.name || 'Outside Driver'}</span></div>
-                                                            <div style={{ gridColumn: '1 / -1' }}><strong>Duty / Route:</strong> {duty.duty || duty.itinerary || 'Local / Outstation'}</div>
-                                                            {(duty.dutySlip?.status === 'Opened' || duty.dutySlip?.status === 'Closed') && (
-                                                                <div style={{ gridColumn: '1 / -1', marginTop: '4px', display: 'flex', justifyContent: 'flex-end' }}>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => setViewingDutySlip(duty)}
-                                                                        style={{
-                                                                            padding: '4px 10px',
-                                                                            borderRadius: '6px',
-                                                                            background: duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
-                                                                            border: `1px solid ${duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
-                                                                            color: duty.dutySlip?.status === 'Closed' ? '#34d399' : '#fbbf24',
-                                                                            fontSize: '11px',
-                                                                            fontWeight: '900',
-                                                                            cursor: 'pointer',
-                                                                            display: 'inline-flex',
-                                                                            alignItems: 'center',
-                                                                            gap: '5px'
-                                                                        }}
-                                                                    >
-                                                                        <Eye size={13} />
-                                                                        {duty.dutySlip?.status === 'Closed'
-                                                                            ? `View Duty Slip (${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0} KM)`
-                                                                            : 'View Live Slip'}
-                                                                    </button>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                ) : isTableDutyView ? (
-                                    /* UNIFIED EXCEL-STYLE BREAKDOWN TABLE FOR MULTI-DAY PACKAGES & 1/2/3/4+ DUTIES */
-                                    <div>
-                                        {/* Top Details Banner */}
-                                        <div style={{
-                                            display: 'flex',
-                                            flexWrap: 'wrap',
-                                            justifyContent: 'space-between',
-                                            alignItems: 'center',
-                                            gap: '12px',
-                                            background: 'rgba(255, 255, 255, 0.04)',
-                                            border: '1px solid rgba(255, 255, 255, 0.08)',
-                                            borderRadius: '12px',
-                                            padding: '12px 16px',
-                                            marginBottom: '16px'
-                                        }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+                                {/* Modal Body */}
+                                <div className="mfc-inside">
+                                    {showUnifiedTable ? (
+                                        <>
+                                            {/* Hero Package / Day Summary */}
+                                            <div className="mfc-item">
                                                 <div>
-                                                    <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>Assigned Vehicle</div>
-                                                    <div style={{ fontSize: '15px', fontWeight: '900', color: '#38bdf8' }}>
-                                                        🚗 {selectedCellData.vehicle?.model} {selectedCellData.vehicle?.number}
-                                                        {selectedCellData.vehicle?.fullReg && (
-                                                            <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: '600', marginLeft: '6px' }}>
-                                                                ({selectedCellData.vehicle?.fullReg})
-                                                            </span>
+                                                    <div className="mfc-line">
+                                                        <h1 className="mfc-h1">{heroTitle}</h1>
+                                                        <span className={`mfc-tag ${fleetMixClass}`}>{fleetMixLabel}</span>
+                                                    </div>
+                                                    <div className="mfc-line mfc-info">
+                                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                                                            <CalendarIcon size={15} />
+                                                            {isPackageView
+                                                                ? formatTourRangeLabel(activeDuties, selectedCellData.dateStr)
+                                                                : formatFullDateLabel(selectedCellData.dateStr)}
+                                                        </span>
+                                                        <span>·</span>
+                                                        <span>{activeDuties.length} {unitWord(activeDuties.length)}</span>
+                                                        {guestPhone && (
+                                                            <>
+                                                                <span>·</span>
+                                                                <a href={`tel:${cleanTelGuest}`}>Guest　{guestPhone}</a>
+                                                            </>
                                                         )}
                                                     </div>
                                                 </div>
-
-                                                <div style={{ width: '1px', height: '28px', background: 'rgba(255, 255, 255, 0.1)' }} />
-
-                                                <div>
-                                                    <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>
-                                                        Assigned Driver{packageDriversList.length > 1 ? 's' : ''}
-                                                    </div>
-                                                    <div style={{ fontSize: '15px', fontWeight: '900', color: '#fbbf24', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-                                                        {packageDriversList.length > 0 ? packageDriversList.map((drv, i) => (
-                                                            <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                                                👨‍✈️ {drv.name} {drv.phone && <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 'normal' }}>({drv.phone})</span>}
-                                                                {i < packageDriversList.length - 1 && <span style={{ color: '#64748b', marginLeft: '4px' }}>•</span>}
-                                                            </span>
-                                                        )) : (
-                                                            <span>
-                                                                👨‍✈️ {packageDriverName} {packageDriverPhone && <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 'normal' }}>({packageDriverPhone})</span>}
-                                                            </span>
-                                                        )}
-                                                    </div>
+                                                <div className="mfc-money mfc-push">
+                                                    <span className="mfc-muted">
+                                                        {isPackageView ? 'Package total' : (selectedCellData.isOS ? 'OS total' : 'Day total')}
+                                                    </span>
+                                                    <b>₹{(activeTotal || 0).toLocaleString('en-IN')}</b>
                                                 </div>
-
-                                                {packageBookingId && (
-                                                    <>
-                                                        <div style={{ width: '1px', height: '28px', background: 'rgba(255, 255, 255, 0.1)' }} />
-                                                        <div>
-                                                            <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '700', textTransform: 'uppercase' }}>Booking ID</div>
-                                                            <div style={{ fontSize: '15px', fontWeight: '900', color: '#e2e8f0' }}>
-                                                                #{packageBookingId}
-                                                            </div>
-                                                        </div>
-                                                    </>
-                                                )}
                                             </div>
 
-                                            {/* Summary Badge */}
-                                            <div style={{
-                                                background: 'linear-gradient(135deg, #eab308 0%, #ca8a04 100%)',
-                                                color: '#000000',
-                                                padding: '6px 14px',
-                                                borderRadius: '8px',
-                                                fontWeight: '950',
-                                                fontSize: '13px',
-                                                letterSpacing: '0.3px',
-                                                boxShadow: '0 4px 12px rgba(234, 179, 8, 0.3)'
-                                            }}>
-                                                {isPackageView
-                                                    ? `PACKAGE (${selectedPackageDuties.length} DAYS • TOTAL ₹${totalPackageFare.toLocaleString('en-IN')})`
-                                                    : `${modalTableDuties.length} ${modalTableDuties.length === 1 ? 'DUTY' : 'DUTIES'} • TOTAL ₹${totalPackageFare.toLocaleString('en-IN')}`
-                                                }
+                                            {/* Bar Header */}
+                                            <div className="mfc-bar">
+                                                <h2 className="mfc-h2">
+                                                    {isPackageView
+                                                        ? 'Daily assignments'
+                                                        : (selectedCellData.isOS ? 'Outside vehicle duties' : `Daily assignments · ${formatFullDateLabel(selectedCellData.dateStr)}`)}
+                                                </h2>
+                                                <div className="mfc-push" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                                    {ownCount > 0 && (
+                                                        <span className="mfc-tag">{ownCount} own {unitWord(ownCount)}</span>
+                                                    )}
+                                                    {outsideCount > 0 && (
+                                                        <span className="mfc-tag os">{outsideCount} outside {unitWord(outsideCount)}</span>
+                                                    )}
+                                                </div>
                                             </div>
-                                        </div>
 
-                                        {/* Clean Breakdown Table */}
-                                        <div style={{
-                                            overflowX: 'auto',
-                                            borderRadius: '10px',
-                                            border: '1px solid #4a5568',
-                                            background: '#0f172a'
-                                        }}>
-                                            <table style={{
-                                                width: '100%',
-                                                borderCollapse: 'collapse',
-                                                fontSize: '12.5px',
-                                                textAlign: 'left'
-                                            }}>
-                                                <thead>
-                                                    <tr style={{ background: '#fef08a', color: '#000000', fontWeight: '900', borderBottom: '2px solid #ca8a04' }}>
-                                                        <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8', width: '70px', textAlign: 'center' }}>Date</th>
-                                                        <th style={{ padding: '10px 10px', borderRight: '1px solid #d4d4d8', width: '80px', textAlign: 'center' }}>So. No.</th>
-                                                        <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8' }}>Hotel</th>
-                                                        <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8' }}>Guest</th>
-                                                        <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8' }}>Guest Mob</th>
-                                                        <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8', textAlign: 'center' }}>Time</th>
-                                                        <th style={{ padding: '10px 14px', borderRight: '1px solid #d4d4d8' }}>Duty</th>
-                                                        <th style={{ padding: '10px 12px', borderRight: '1px solid #d4d4d8' }}>Driver</th>
-                                                        <th style={{ padding: '10px 14px', borderRight: '1px solid #d4d4d8', textAlign: 'right', fontWeight: '950', color: '#000000' }}>
-                                                            ₹{totalPackageFare.toLocaleString('en-IN')}
-                                                        </th>
-                                                        <th style={{ padding: '10px 12px', textAlign: 'center', width: '70px' }}>C/Out</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    {modalTableDuties.map((duty, idx) => {
-                                                        const dutyDateStr = duty.date ? toISTDateString(duty.date) : '';
-                                                        const isSelectedDay = isPackageView
-                                                            ? dutyDateStr === selectedCellData.dateStr
-                                                            : idx === 0;
-                                                        const dateDisplay = formatDayMonth(duty.date);
-                                                        const dayNumber = duty.dayNo || (idx + 1);
+                                            {/* Clean 6-Column Aligned Grid Table */}
+                                            <div className="mfc-table">
+                                                <div className="mfc-grid mfc-head">
+                                                    <span>Date</span>
+                                                    <span>Time</span>
+                                                    <span>Duty</span>
+                                                    <span>Fleet &amp; vehicle</span>
+                                                    <span>Driver</span>
+                                                    <span>Amount</span>
+                                                </div>
+                                                <div>
+                                                    {classifiedRows.map(({ duty, isOutside }, idx) => {
+                                                        const isSelectedRow = idx === safeSelectedIdx;
                                                         const fare = Number(duty.revenue || duty.totalAmount || 0);
+                                                        const plateDisplay = duty.customCarNumber || duty.vehicle?.carNumber || selectedCellData.vehicle?.fullReg || duty.carType || 'Vehicle TBD';
+                                                        const vendorDisplay = duty.vendorName || duty.ownerName || duty.vehicle?.ownerName || '';
                                                         const rowDriverName = duty.driver?.name || duty.customDriverName || 'Not Assigned';
-                                                        const rowCarLast4 = String(duty.vehicle?.carNumber || duty.customCarNumber || '').replace(/[^0-9]/g, '').slice(-4);
-                                                        const showCarDiff = isPackageView && rowCarLast4 && clickedCarLast4 && rowCarLast4 !== clickedCarLast4;
-                                                        const cOutDisplay = duty.cOut || duty.checkOut || (duty.bookingRef?.travelEndDate ? formatDayMonth(duty.bookingRef.travelEndDate) : (duty.status === 'Completed' ? '✓' : '-'));
+                                                        const rowDriverPhone = duty.driver?.mobile || duty.driver?.phone || duty.driverMobile || '';
+                                                        const cleanDriverTel = rowDriverPhone ? String(rowDriverPhone).replace(/[^\d+]/g, '') : '';
+                                                        const weekdayStr = formatWeekdayShort(duty.date || selectedCellData.dateStr);
+                                                        const rowSubDate = isPackageView
+                                                            ? `${weekdayStr} · Day ${duty.dayNo || idx + 1}`
+                                                            : `${weekdayStr} · ${duty.bookingId ? `#${duty.bookingId}` : `#${idx + 1}`}`;
+                                                        const hasRowSlip = duty.dutySlip?.status === 'Opened' || duty.dutySlip?.status === 'Closed';
+                                                        const isRowSlipClosed = duty.dutySlip?.status === 'Closed';
 
                                                         return (
-                                                            <tr
+                                                            <div
                                                                 key={duty._id || idx}
-                                                                style={{
-                                                                    background: isSelectedDay ? 'rgba(56, 189, 248, 0.22)' : (idx % 2 === 0 ? '#1e293b' : '#172033'),
-                                                                    borderBottom: '1px solid #334155',
-                                                                    borderLeft: isSelectedDay ? '4px solid #38bdf8' : '4px solid transparent',
-                                                                    fontWeight: isSelectedDay ? '700' : 'normal',
-                                                                    transition: 'background 0.15s ease'
-                                                                }}
+                                                                onClick={() => setSelectedModalRowIdx(idx)}
+                                                                className={`mfc-grid mfc-row${isSelectedRow ? ' mfc-selected' : ''}`}
                                                             >
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', textAlign: 'center', fontWeight: '900', color: isSelectedDay ? '#38bdf8' : '#ffffff', whiteSpace: 'nowrap' }}>
-                                                                    {dateDisplay}
-                                                                </td>
-                                                                <td style={{ padding: '10px 10px', borderRight: '1px solid #334155', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                                                    <span style={{
-                                                                        padding: '2px 8px',
-                                                                        borderRadius: '4px',
-                                                                        background: isSelectedDay ? '#38bdf8' : 'rgba(255, 255, 255, 0.08)',
-                                                                        color: isSelectedDay ? '#000000' : '#cbd5e1',
-                                                                        fontWeight: '800',
-                                                                        fontSize: '11.5px'
-                                                                    }}>
-                                                                        {isPackageView ? `Day ${dayNumber}` : `#${idx + 1}`}
-                                                                    </span>
-                                                                </td>
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', color: '#cbd5e1' }}>
-                                                                    {duty.hotel || duty.pickupPoint || '-'}
-                                                                </td>
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', fontWeight: '800', color: '#ffffff' }}>
-                                                                    <div>{duty.clientName || 'Guest'}</div>
-                                                                    {!isPackageView && duty.bookingId && (
-                                                                        <div style={{ fontSize: '10.5px', color: '#fbbf24', fontWeight: '700' }}>#{duty.bookingId}</div>
-                                                                    )}
-                                                                </td>
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', color: '#38bdf8', fontWeight: '700', whiteSpace: 'nowrap' }}>
-                                                                    {duty.mobileNumber || '-'}
-                                                                </td>
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                                                                    {duty.time || duty.pickupTime ? (
-                                                                        <span style={{
-                                                                            padding: '2px 6px',
-                                                                            borderRadius: '4px',
-                                                                            background: 'rgba(255, 255, 255, 0.06)',
-                                                                            color: '#fde047',
-                                                                            fontSize: '11px',
-                                                                            fontWeight: '700'
-                                                                        }}>
-                                                                            {duty.time || duty.pickupTime}
-                                                                        </span>
-                                                                    ) : '-'}
-                                                                </td>
-                                                                <td style={{ padding: '10px 14px', borderRight: '1px solid #334155', color: '#e2e8f0', fontWeight: '600' }}>
+                                                                <div className="mfc-date">
+                                                                    {formatShortDateLabel(duty.date || selectedCellData.dateStr)}
+                                                                    <small>{rowSubDate}</small>
+                                                                </div>
+                                                                <span className="mfc-time">{duty.time || duty.pickupTime || '-'}</span>
+                                                                <div className="mfc-duty">
                                                                     {duty.duty || duty.itinerary || duty.sightseeing || duty.route || 'Regular Duty'}
-                                                                </td>
-                                                                <td style={{ padding: '10px 12px', borderRight: '1px solid #334155', color: '#fbbf24', fontWeight: '700', whiteSpace: 'nowrap' }}>
-                                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'space-between' }}>
-                                                                        <span>
+                                                                    {(!isPackageView && duty.clientName) && (
+                                                                        <small>{duty.clientName}{duty.eventId ? ' · Event Duty' : ''}</small>
+                                                                    )}
+                                                                </div>
+                                                                <div className="mfc-fleet">
+                                                                    <span className={`mfc-tag${isOutside ? ' os' : ''}`}>
+                                                                        {isOutside ? 'Outside' : 'Own'}
+                                                                    </span>
+                                                                    <b>{plateDisplay}</b>
+                                                                    {isOutside && vendorDisplay && (
+                                                                        <small className="mfc-vendor">Vendor · {vendorDisplay}</small>
+                                                                    )}
+                                                                </div>
+                                                                <div className="mfc-driver">
+                                                                    {cleanDriverTel ? (
+                                                                        <a href={`tel:${cleanDriverTel}`} onClick={(e) => e.stopPropagation()}>
                                                                             {rowDriverName}
-                                                                            {showCarDiff && (
-                                                                                <span style={{ marginLeft: '5px', fontSize: '10.5px', color: '#94a3b8', fontWeight: '600' }}>
-                                                                                    ({rowCarLast4})
-                                                                                </span>
-                                                                            )}
-                                                                        </span>
-                                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                                            {(duty.dutySlip?.status === 'Opened' || duty.dutySlip?.status === 'Closed') && (
+                                                                            <small>{rowDriverPhone}</small>
+                                                                        </a>
+                                                                    ) : (
+                                                                        <span className="mfc-driver-name">{rowDriverName}</span>
+                                                                    )}
+                                                                    {(hasRowSlip || (!isPackageView && activeDuties.length > 1 && (duty.bookingId || duty.bookingRef))) && (
+                                                                        <div className="mfc-row-actions">
+                                                                            {hasRowSlip && (
                                                                                 <button
                                                                                     type="button"
-                                                                                    onClick={() => setViewingDutySlip(duty)}
-                                                                                    title={duty.dutySlip?.status === 'Closed'
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        setViewingDutySlip(duty);
+                                                                                    }}
+                                                                                    className="mfc-mini-btn"
+                                                                                    style={{
+                                                                                        background: isRowSlipClosed ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+                                                                                        borderColor: isRowSlipClosed ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)',
+                                                                                        color: isRowSlipClosed ? '#5ee0bd' : '#ffca58'
+                                                                                    }}
+                                                                                    title={isRowSlipClosed
                                                                                         ? `View Signed Duty Slip (${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0} KM) & Add Extra Office KM`
                                                                                         : 'View Live Opened Duty Slip'}
-                                                                                    style={{
-                                                                                        padding: '2px 7px',
-                                                                                        borderRadius: '5px',
-                                                                                        background: duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
-                                                                                        border: `1px solid ${duty.dutySlip?.status === 'Closed' ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
-                                                                                        color: duty.dutySlip?.status === 'Closed' ? '#34d399' : '#fbbf24',
-                                                                                        fontSize: '10px',
-                                                                                        fontWeight: '900',
-                                                                                        cursor: 'pointer',
-                                                                                        display: 'inline-flex',
-                                                                                        alignItems: 'center',
-                                                                                        gap: '3px'
-                                                                                    }}
                                                                                 >
-                                                                                    <Eye size={12} />
-                                                                                    {duty.dutySlip?.status === 'Closed'
+                                                                                    <Eye size={11} />
+                                                                                    {isRowSlipClosed
                                                                                         ? `${duty.dutySlip?.totalWithExtraKm ?? duty.dutySlip?.totalKm ?? 0}km`
-                                                                                        : 'Live'}
+                                                                                        : 'Live Slip'}
                                                                                 </button>
                                                                             )}
-                                                                            {!isPackageView && modalTableDuties.length > 1 && (duty.bookingId || duty.bookingRef) && (
+                                                                            {!isPackageView && activeDuties.length > 1 && (duty.bookingId || duty.bookingRef) && (
                                                                                 <button
                                                                                     type="button"
-                                                                                    onClick={() => handleOpenAssignment(duty)}
-                                                                                    title="Assign Driver & Vehicle for this duty"
-                                                                                    style={{
-                                                                                        padding: '2px 6px',
-                                                                                        borderRadius: '5px',
-                                                                                        background: 'rgba(245, 158, 11, 0.18)',
-                                                                                        border: '1px solid rgba(245, 158, 11, 0.4)',
-                                                                                        color: '#fbbf24',
-                                                                                        fontSize: '10px',
-                                                                                        fontWeight: '800',
-                                                                                        cursor: 'pointer'
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        handleOpenAssignment(duty);
                                                                                     }}
+                                                                                    className="mfc-mini-btn"
+                                                                                    style={{
+                                                                                        background: 'rgba(255, 197, 58, 0.16)',
+                                                                                        borderColor: 'rgba(255, 197, 58, 0.45)',
+                                                                                        color: '#ffd27a'
+                                                                                    }}
+                                                                                    title="Assign Driver & Vehicle for this duty"
                                                                                 >
                                                                                     Assign
                                                                                 </button>
                                                                             )}
                                                                         </div>
-                                                                    </div>
-                                                                </td>
-                                                                <td style={{ padding: '10px 14px', borderRight: '1px solid #334155', textAlign: 'right', fontWeight: '900', color: '#4ade80', whiteSpace: 'nowrap' }}>
-                                                                    ₹{fare.toLocaleString('en-IN')}
-                                                                </td>
-                                                                <td style={{ padding: '10px 12px', textAlign: 'center', color: '#94a3b8', whiteSpace: 'nowrap' }}>
-                                                                    {cOutDisplay}
-                                                                </td>
-                                                            </tr>
+                                                                    )}
+                                                                </div>
+                                                                <b className="mfc-rate">₹{fare.toLocaleString('en-IN')}</b>
+                                                            </div>
                                                         );
                                                     })}
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    </div>
-                                ) : selectedCellData.isPast ? (
-                                    <div style={{ padding: '24px', background: 'rgba(239, 68, 68, 0.08)', borderRadius: '14px', border: '1px solid rgba(239, 68, 68, 0.25)', textAlign: 'center' }}>
-                                        <div style={{ fontSize: '36px', marginBottom: '8px' }}>🔴</div>
-                                        <div style={{ fontSize: '17px', fontWeight: '900', color: '#f87171' }}>Car Was Unbooked / Idle</div>
-                                        <div style={{ color: '#cbd5e1', fontSize: '13px', marginTop: '8px', lineHeight: 1.5 }}>
-                                            No duty was assigned to <strong>{selectedCellData.vehicle?.displayName}</strong> on {selectedCellData.formattedDate}.
-                                        </div>
-                                        {selectedCellData.vehicle?.currentDriver && (
-                                            <div style={{ color: '#fbbf24', fontSize: '12.5px', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
-                                                Default Fleet Driver: <strong>{selectedCellData.vehicle.currentDriver.name}</strong>
+                                                </div>
                                             </div>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div style={{ padding: '24px', background: 'rgba(234, 179, 8, 0.08)', borderRadius: '14px', border: '1px solid rgba(234, 179, 8, 0.25)', textAlign: 'center' }}>
-                                        <div style={{ fontSize: '36px', marginBottom: '8px' }}>🟡</div>
-                                        <div style={{ fontSize: '17px', fontWeight: '900', color: '#fef08a' }}>Free & Available to Book</div>
-                                        <div style={{ color: '#cbd5e1', fontSize: '13px', marginTop: '8px', lineHeight: 1.5 }}>
-                                            <strong>{selectedCellData.vehicle?.displayName}</strong> is free and ready to dispatch on {selectedCellData.formattedDate}.
-                                        </div>
-                                        {selectedCellData.vehicle?.currentDriver && (
-                                            <div style={{ color: '#fbbf24', fontSize: '12.5px', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
-                                                Default Fleet Driver: <strong>{selectedCellData.vehicle.currentDriver.name}</strong>
+
+                                            {/* Bottom Reference & Check-out Meta */}
+                                            <div className="mfc-meta mfc-muted">
+                                                <span>Hotel / reference <b>{hotelSummary}</b></span>
+                                                {checkOutSummary && (
+                                                    <span>Check-out <b>{checkOutSummary}</b></span>
+                                                )}
                                             </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
+                                        </>
+                                    ) : selectedCellData.isPast ? (
+                                        <div style={{ padding: '28px', background: '#142035', borderRadius: '14px', border: '1px solid #314058', textAlign: 'center' }}>
+                                            <div style={{ fontSize: '34px', marginBottom: '8px' }}>🔴</div>
+                                            <div style={{ fontSize: '18px', fontWeight: '800', color: '#f87171' }}>Car Was Unbooked / Idle</div>
+                                            <div style={{ color: '#a9b8cf', fontSize: '13.5px', marginTop: '8px', lineHeight: 1.5 }}>
+                                                No duty was assigned to <strong style={{ color: '#f5f7fc' }}>{selectedCellData.vehicle?.displayName}</strong> on {selectedCellData.formattedDate}.
+                                            </div>
+                                            {selectedCellData.vehicle?.currentDriver && (
+                                                <div style={{ color: '#ffd27a', fontSize: '13px', marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #2c394f' }}>
+                                                    Default Fleet Driver: <strong>{selectedCellData.vehicle.currentDriver.name}</strong>
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div style={{ padding: '28px', background: '#142035', borderRadius: '14px', border: '1px solid #314058', textAlign: 'center' }}>
+                                            <div style={{ fontSize: '34px', marginBottom: '8px' }}>🟡</div>
+                                            <div style={{ fontSize: '18px', fontWeight: '800', color: '#ffc53a' }}>Free &amp; Available to Book</div>
+                                            <div style={{ color: '#a9b8cf', fontSize: '13.5px', marginTop: '8px', lineHeight: 1.5 }}>
+                                                <strong style={{ color: '#f5f7fc' }}>{selectedCellData.vehicle?.displayName}</strong> is free and ready to dispatch on {selectedCellData.formattedDate}.
+                                            </div>
+                                            {selectedCellData.vehicle?.currentDriver && (
+                                                <div style={{ color: '#ffd27a', fontSize: '13px', marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #2c394f' }}>
+                                                    Default Fleet Driver: <strong>{selectedCellData.vehicle.currentDriver.name}</strong>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
 
-                            {/* Modal Footer */}
-                            <div style={{
-                                padding: '14px 22px',
-                                background: 'rgba(0, 0, 0, 0.2)',
-                                borderTop: '1px solid rgba(255, 255, 255, 0.08)',
-                                display: 'flex',
-                                justifyContent: 'flex-end',
-                                gap: '10px'
-                            }}>
-                                <button
-                                    onClick={() => setSelectedCellData(null)}
-                                    style={{
-                                        padding: '8px 18px',
-                                        borderRadius: '10px',
-                                        background: 'rgba(255, 255, 255, 0.08)',
-                                        border: 'none',
-                                        color: '#ffffff',
-                                        fontWeight: '700',
-                                        cursor: 'pointer'
-                                    }}
-                                >
-                                    Close
-                                </button>
+                                {/* Modal Footer */}
+                                <div className="mfc-ft">
+                                    <span className="mfc-muted mfc-chosen">{selectedFooterLabel}</span>
 
-                                {/* View Duty Slip Button (when any duty in this view has an Opened/Closed slip) */}
-                                {(() => {
-                                    const candidateDuties = modalTableDuties.length > 0
-                                        ? modalTableDuties
-                                        : (sortedOsDuties.length > 0 ? sortedOsDuties : (selectedCellData?.slot?.duties || []));
-                                    const slipDuties = candidateDuties.filter(d => d?.dutySlip?.status === 'Opened' || d?.dutySlip?.status === 'Closed');
-                                    if (slipDuties.length === 0) return null;
-                                    const targetSlipDuty = slipDuties.find(d => d.date && toISTDateString(d.date) === selectedCellData?.dateStr) || slipDuties[0];
-                                    const isClosedSlip = targetSlipDuty?.dutySlip?.status === 'Closed';
-                                    return (
+                                    <div className="mfc-push" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                                         <button
                                             type="button"
-                                            onClick={() => setViewingDutySlip(targetSlipDuty)}
-                                            style={{
-                                                padding: '8px 16px',
-                                                borderRadius: '10px',
-                                                background: isClosedSlip ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
-                                                border: `1px solid ${isClosedSlip ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
-                                                color: isClosedSlip ? '#34d399' : '#fbbf24',
-                                                fontWeight: '900',
-                                                cursor: 'pointer',
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                gap: '6px'
-                                            }}
-                                            title="View Duty Slip Photos, Guest Signature & Add Extra Office KM"
+                                            className="mfc-btn"
+                                            onClick={() => setSelectedCellData(null)}
                                         >
-                                            <Eye size={15} />
-                                            <span>
-                                                {isClosedSlip
-                                                    ? `View Duty Slip (${targetSlipDuty.dutySlip?.totalWithExtraKm ?? targetSlipDuty.dutySlip?.totalKm ?? 0} KM)`
-                                                    : 'View Live Slip'}
-                                            </span>
+                                            Close
                                         </button>
-                                    );
-                                })()}
 
-                                {/* Assignment Button - edit vehicle and driver directly */}
-                                {(packageBookingId || selectedCellData?.slot?.duties?.some(d => d.bookingId || d.bookingRef)) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => handleOpenAssignment()}
-                                        style={{
-                                            padding: '8px 18px',
-                                            borderRadius: '10px',
-                                            background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
-                                            border: 'none',
-                                            color: '#000000',
-                                            fontWeight: '900',
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '6px',
-                                            boxShadow: '0 4px 12px rgba(245, 158, 11, 0.3)'
-                                        }}
-                                        title="Assign Driver & Vehicle directly"
-                                    >
-                                        <Car size={15} />
-                                        <span>Assignment</span>
-                                    </button>
-                                )}
+                                        {targetSlipDuty && (
+                                            <button
+                                                type="button"
+                                                className="mfc-btn mfc-slip-btn"
+                                                onClick={() => setViewingDutySlip(targetSlipDuty)}
+                                                title="View Duty Slip Photos, Guest Signature & Add Extra Office KM"
+                                            >
+                                                <Eye size={15} />
+                                                <span>
+                                                    {isClosedSlip
+                                                        ? `Duty Slip (${targetSlipDuty.dutySlip?.totalWithExtraKm ?? targetSlipDuty.dutySlip?.totalKm ?? 0} KM)`
+                                                        : 'View Live Slip'}
+                                                </span>
+                                            </button>
+                                        )}
 
-                                {/* Accounts Button - open Client / Booking Accounts Ledger */}
-                                {(packageBookingId || selectedCellData?.slot?.duties?.some(d => d.bookingId || d.bookingRef || d.clientName)) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => handleOpenAccounts()}
-                                        style={{
-                                            padding: '8px 18px',
-                                            borderRadius: '10px',
-                                            background: 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
-                                            border: 'none',
-                                            color: '#ffffff',
-                                            fontWeight: '800',
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '6px',
-                                            boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)'
-                                        }}
-                                        title="View Booking Accounts & Payment Ledger"
-                                    >
-                                        <Wallet size={15} />
-                                        <span>Accounts</span>
-                                    </button>
-                                )}
+                                        {canAssign && (
+                                            <button
+                                                type="button"
+                                                className="mfc-btn mfc-assign"
+                                                onClick={() => handleOpenAssignment(isPackageView ? null : activeSelectedDuty)}
+                                                title="Assign Driver & Vehicle directly"
+                                            >
+                                                <Car size={15} />
+                                                <span>Assignment</span>
+                                            </button>
+                                        )}
 
-                                {onNavigateToDRS && (
-                                    <button
-                                        onClick={() => {
-                                            const dStr = selectedCellData.dateStr;
-                                            setSelectedCellData(null);
-                                            onNavigateToDRS(dStr);
-                                        }}
-                                        style={{
-                                            padding: '8px 18px',
-                                            borderRadius: '10px',
-                                            background: '#38bdf8',
-                                            border: 'none',
-                                            color: '#000000',
-                                            fontWeight: '800',
-                                            cursor: 'pointer',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '6px'
-                                        }}
-                                    >
-                                        <ExternalLink size={14} />
-                                        <span>View in Live DRS</span>
-                                    </button>
-                                )}
-                            </div>
+                                        {canAccounts && (
+                                            <button
+                                                type="button"
+                                                className="mfc-btn mfc-accounts"
+                                                onClick={() => handleOpenAccounts(isPackageView ? null : activeSelectedDuty)}
+                                                title="View Booking Accounts & Payment Ledger"
+                                            >
+                                                <Wallet size={15} />
+                                                <span>Accounts</span>
+                                            </button>
+                                        )}
+
+                                        {onNavigateToDRS && (
+                                            <button
+                                                type="button"
+                                                className="mfc-btn mfc-primary"
+                                                onClick={() => {
+                                                    const dStr = (activeSelectedDuty?.date ? toISTDateString(activeSelectedDuty.date) : '') || selectedCellData.dateStr;
+                                                    setSelectedCellData(null);
+                                                    onNavigateToDRS(dStr);
+                                                }}
+                                            >
+                                                <span>View in Live DRS</span>
+                                                <ExternalLink size={14} />
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </motion.div>
                         </motion.div>
-                    </motion.div>
-                )}
+                    );
+                })()}
             </AnimatePresence>
 
             {/* ASSIGN DRIVER & VEHICLE MODAL (DIRECT FROM FLEET MASTER DETAILS) */}
