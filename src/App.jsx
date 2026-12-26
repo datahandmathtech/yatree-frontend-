@@ -274,37 +274,58 @@ function App() {
         }
     };
 
-    const initInputs = () => {
-        document.querySelectorAll('input[type="date"], input[type="datetime-local"]').forEach(input => {
-            if (input.type === 'date') {
-                if (input.value) {
-                    const parts = input.value.split('-');
-                    if(parts.length === 3) {
-                         input.setAttribute('data-date', `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`);
-                    }
-                } else {
-                    input.setAttribute('data-date', 'DD/MM/YY');
+    const formatInputEl = (input) => {
+        if (!input || input.tagName !== 'INPUT') return;
+        if (input.type === 'date') {
+            if (input.value) {
+                const parts = input.value.split('-');
+                if (parts.length === 3) {
+                    input.setAttribute('data-date', `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}`);
                 }
-            } else if (input.type === 'datetime-local') {
-                if (input.value) {
-                    const [datePart, timePart] = input.value.split('T');
-                    if (datePart && timePart) {
-                        const parts = datePart.split('-');
-                        input.setAttribute('data-date', `${parts[2]}/${parts[1]}/${parts[0].slice(-2)} ${timePart}`);
-                    }
-                } else {
-                    input.setAttribute('data-date', 'DD/MM/YY --:--');
-                }
+            } else {
+                input.setAttribute('data-date', 'DD/MM/YY');
             }
-        });
+        } else if (input.type === 'datetime-local') {
+            if (input.value) {
+                const [datePart, timePart] = input.value.split('T');
+                if (datePart && timePart) {
+                    const parts = datePart.split('-');
+                    input.setAttribute('data-date', `${parts[2]}/${parts[1]}/${parts[0].slice(-2)} ${timePart}`);
+                }
+            } else {
+                input.setAttribute('data-date', 'DD/MM/YY --:--');
+            }
+        }
     };
 
+    const initInputs = () => {
+        document.querySelectorAll('input[type="date"], input[type="datetime-local"]').forEach(formatInputEl);
+    };
+
+    const pendingNodes = new Set();
     let mutationTimeout;
-    const observer = new MutationObserver(() => {
+    const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+            for (const node of m.addedNodes) {
+                if (node && node.nodeType === 1) {
+                    pendingNodes.add(node);
+                }
+            }
+        }
+        if (pendingNodes.size === 0) return;
         if (mutationTimeout) clearTimeout(mutationTimeout);
         mutationTimeout = setTimeout(() => {
-            initInputs();
-        }, 100);
+            const batch = Array.from(pendingNodes);
+            pendingNodes.clear();
+            for (const el of batch) {
+                if (!el.isConnected) continue;
+                if (el.tagName === 'INPUT') {
+                    formatInputEl(el);
+                } else if (el.querySelectorAll) {
+                    el.querySelectorAll('input[type="date"], input[type="datetime-local"]').forEach(formatInputEl);
+                }
+            }
+        }, 80);
     });
     observer.observe(document.body, { childList: true, subtree: true });
     

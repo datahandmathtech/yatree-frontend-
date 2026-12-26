@@ -348,14 +348,8 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
 
             // Compute tab counts
             if (dateTab === 'both') {
-                const todayCount = fetchedDuties.filter(d => {
-                    const dStr = d.date ? new Date(d.date).toISOString().split('T')[0] : '';
-                    return dStr === todayDateStr;
-                }).length;
-                const tomorrowCount = fetchedDuties.filter(d => {
-                    const dStr = d.date ? new Date(d.date).toISOString().split('T')[0] : '';
-                    return dStr === tomorrowDateStr;
-                }).length;
+                const todayCount = fetchedDuties.filter(d => toISTDateString(d?.date) === todayDateStr).length;
+                const tomorrowCount = fetchedDuties.filter(d => toISTDateString(d?.date) === tomorrowDateStr).length;
                 setTabCounts({
                     today: todayCount,
                     tomorrow: tomorrowCount,
@@ -555,7 +549,8 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
             if (!b.travelEndDate) return false;
             const dStr = toISTDateString(b.travelEndDate);
             const rawStr = typeof b.travelEndDate === 'string' ? b.travelEndDate.split('T')[0] : '';
-            const utcStr = new Date(b.travelEndDate).toISOString().split('T')[0];
+            const endDt = new Date(b.travelEndDate);
+            const utcStr = !isNaN(endDt.getTime()) ? endDt.toISOString().split('T')[0] : '';
             const isEndingToday = dStr === targetDate || rawStr === targetDate || utcStr === targetDate;
             if (!isEndingToday) return false;
 
@@ -1960,7 +1955,7 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
             clientName: duty.clientName || '',
             mobileNumber: duty.mobileNumber || '',
             hotel: duty.hotel || duty.pickupPoint || '',
-            date: duty.date ? new Date(duty.date).toISOString().split('T')[0] : todayDateStr,
+            date: toISTDateString(duty.date) || todayDateStr,
             time: duty.time || '09:00 AM',
             duty: duty.duty || duty.itinerary || '',
             carType: duty.carType || 'Sedan',
@@ -3173,7 +3168,7 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
                             </tr>
                         ) : (
                             filteredDuties.map((duty, idx) => {
-                                const dutyDateStr = duty.date ? new Date(duty.date).toISOString().split('T')[0] : '';
+                                const dutyDateStr = toISTDateString(duty?.date);
                                 const isDutyToday = dutyDateStr === todayDateStr;
                                 const isDutyTomorrow = dutyDateStr === tomorrowDateStr;
 

@@ -36,9 +36,15 @@ export const CompanyProvider = ({ children }) => {
     };
     const [selectedDate, setSelectedDate] = useState(getTodayDate());
 
+    const userId = user?._id || '';
+    const userCompanyId = typeof user?.company === 'string'
+        ? user.company
+        : (user?.company?._id || '');
+
     useEffect(() => {
+        if (!userId && !localStorage.getItem('userInfo')) return;
         fetchCompanies();
-    }, [user]);
+    }, [userId, userCompanyId]);
 
     const updateSelectedCompanyIfChanged = (nextCompany) => {
         if (!nextCompany) return;

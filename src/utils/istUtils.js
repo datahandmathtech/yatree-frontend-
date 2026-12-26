@@ -13,6 +13,44 @@
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000; // 5 hours 30 minutes in ms
 
 /**
+ * Safely parses a Date, timestamp, ISO string, or DD-MM-YYYY / DD/MM/YYYY string.
+ * Returns a valid Date instance or null (never throws RangeError on invalid inputs).
+ */
+const parseSafeDate = (date) => {
+    if (date === null || date === undefined || date === '') return null;
+    if (date instanceof Date) {
+        return isNaN(date.getTime()) ? null : date;
+    }
+
+    const direct = new Date(date);
+    if (!isNaN(direct.getTime())) return direct;
+
+    if (typeof date === 'string') {
+        const trimmed = date.trim();
+        const dmyMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+        if (dmyMatch) {
+            const day = parseInt(dmyMatch[1], 10);
+            const month = parseInt(dmyMatch[2], 10);
+            let year = parseInt(dmyMatch[3], 10);
+            if (dmyMatch[3].length === 2) year += 2000;
+            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+                const utc = new Date(Date.UTC(year, month - 1, day, 0, 0, 0));
+                if (
+                    !isNaN(utc.getTime()) &&
+                    utc.getUTCFullYear() === year &&
+                    utc.getUTCMonth() === month - 1 &&
+                    utc.getUTCDate() === day
+                ) {
+                    return utc;
+                }
+            }
+        }
+    }
+
+    return null;
+};
+
+/**
  * Returns today's date string in IST as "YYYY-MM-DD".
  * Use this everywhere instead of: new Date().toISOString().split('T')[0]
  */
@@ -25,7 +63,7 @@ export const todayIST = () => {
  * Use this instead of: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]
  */
 export const firstDayOfMonthIST = (date = new Date()) => {
-    const d = date instanceof Date ? date : new Date(date);
+    const d = parseSafeDate(date) || new Date();
     const now = new Date(d.getTime() + IST_OFFSET_MS);
     const y = now.getUTCFullYear();
     const m = String(now.getUTCMonth() + 1).padStart(2, '0');
@@ -37,8 +75,8 @@ export const firstDayOfMonthIST = (date = new Date()) => {
  * Use this instead of: someDate.toISOString().split('T')[0]
  */
 export const toISTDateString = (date) => {
-    if (!date) return '';
-    const d = date instanceof Date ? date : new Date(date);
+    const d = parseSafeDate(date);
+    if (!d) return '';
     return new Date(d.getTime() + IST_OFFSET_MS).toISOString().split('T')[0];
 };
 
@@ -47,8 +85,8 @@ export const toISTDateString = (date) => {
  * Use this for datetime-local inputs.
  */
 export const toISTDateTimeString = (date) => {
-    if (!date) return '';
-    const d = date instanceof Date ? date : new Date(date);
+    const d = parseSafeDate(date);
+    if (!d) return '';
     return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16);
 };
 
@@ -57,8 +95,8 @@ export const toISTDateTimeString = (date) => {
  * Use this instead of: new Date(t).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
  */
 export const formatTimeIST = (dateOrStr) => {
-    if (!dateOrStr) return '--:--';
-    const d = new Date(dateOrStr);
+    const d = parseSafeDate(dateOrStr);
+    if (!d) return '--:--';
     return d.toLocaleTimeString('en-IN', {
         hour: '2-digit',
         minute: '2-digit',
@@ -71,8 +109,8 @@ export const formatTimeIST = (dateOrStr) => {
  * Formats a date/timestamp to IST date string like "11/03/26".
  */
 export const formatDateIST = (dateOrStr) => {
-    if (!dateOrStr) return '--';
-    const d = new Date(dateOrStr);
+    const d = parseSafeDate(dateOrStr);
+    if (!d) return '--';
     return d.toLocaleDateString('en-GB', {
         day: '2-digit',
         month: '2-digit',
@@ -85,8 +123,8 @@ export const formatDateIST = (dateOrStr) => {
  * Formats a date/timestamp to IST date + time string like "11/03/26, 10:30 AM".
  */
 export const formatDateTimeIST = (dateOrStr) => {
-    if (!dateOrStr) return '--';
-    const d = new Date(dateOrStr);
+    const d = parseSafeDate(dateOrStr);
+    if (!d) return '--';
     return d.toLocaleString('en-GB', {
         day: '2-digit',
         month: '2-digit',
@@ -124,7 +162,7 @@ export const nowISTDateTimeString = () => {
  * When you use .getUTC* methods on this date, you get IST values.
  */
 export const nowIST = (date = new Date()) => {
-    const d = date instanceof Date ? date : new Date(date);
+    const d = parseSafeDate(date) || new Date();
     return new Date(d.getTime() + IST_OFFSET_MS);
 };
 
@@ -133,9 +171,8 @@ export const nowIST = (date = new Date()) => {
  * Financial Year in India runs from 1 April of year Y to 31 March of year Y+1.
  */
 export const getFinancialYear = (dateOrStr) => {
-    if (!dateOrStr) return null;
-    const d = dateOrStr instanceof Date ? dateOrStr : new Date(dateOrStr);
-    if (isNaN(d.getTime())) return null;
+    const d = parseSafeDate(dateOrStr);
+    if (!d) return null;
 
     const ist = new Date(d.getTime() + IST_OFFSET_MS);
     const month = ist.getUTCMonth(); // 0 = Jan, 3 = Apr, 11 = Dec

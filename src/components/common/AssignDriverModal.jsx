@@ -1,27 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { X, Car, CheckCircle, Plus, Trash2, Copy, Save, Search, Moon, RotateCcw, Check, AlertTriangle, Eye } from 'lucide-react';
+import { Eye, AlertTriangle } from 'lucide-react';
 import axios from '../../api/axios';
 import { toISTDateString } from '../../utils/istUtils';
 import DutySlipModal from './DutySlipModal';
-
-const inputStyle = {
-    background: '#070d18',
-    border: '1px solid rgba(255,255,255,0.15)',
-    borderRadius: '7px',
-    color: 'white',
-    padding: '6px 10px',
-    fontSize: '12px',
-    outline: 'none',
-    boxSizing: 'border-box',
-    width: '100%'
-};
 
 const normalizePlate = (str) => String(str || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
 const extractDigits = (str) => {
     const m = String(str || '').match(/\d{3,4}/);
     return m ? m[0] : '';
 };
+
 const matchFleetVehicle = (vId, vNum, fleetList) => {
     if (!fleetList || fleetList.length === 0) return null;
     if (vId === 'custom' || vId === '__custom__') return null;
@@ -50,418 +38,125 @@ const matchFleetVehicle = (vId, vNum, fleetList) => {
     return null;
 };
 
-// Searchable Driver Combobox
-function DriverSelectDropdown({ day, idx, driversList, onSelectDriver, onSelectCustom, onClearDriver }) {
-    const [isOpen, setIsOpen] = useState(false);
-    const [search, setSearch] = useState('');
-    const wrapperRef = useRef(null);
+const formatMoney = (n, allowDecimals = false) => {
+    const num = Number(n) || 0;
+    return '₹' + num.toLocaleString('en-IN', allowDecimals ? { maximumFractionDigits: 2 } : { maximumFractionDigits: 0 });
+};
 
-    useEffect(() => {
-        const handleClickOutside = (e) => {
-            if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-                setIsOpen(false);
-            }
-        };
-        if (isOpen) document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [isOpen]);
+const toAssignDateStr = (val) => {
+    if (!val) return '';
+    return toISTDateString(val) || (typeof val === 'string' && val.length >= 10 ? val.slice(0, 10) : '');
+};
 
-    const q = search.trim().toLowerCase();
-    const filteredDrivers = (driversList || []).filter(d => {
-        if (!q) return true;
-        const name = (d.name || '').toLowerCase();
-        const mob = (d.mobile || d.phone || '').toLowerCase();
-        return name.includes(q) || mob.includes(q);
-    });
+const formatShortDayLabel = (dateVal) => {
+    if (!dateVal) return 'Pending';
+    try {
+        const d = new Date(dateVal);
+        if (isNaN(d.getTime())) return String(dateVal);
+        return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }).format(d);
+    } catch {
+        return String(dateVal);
+    }
+};
 
-    const isSelected = Boolean(day.driverName) || day.driverId === 'custom';
+const formatDayNumOnly = (dateVal, fallback) => {
+    if (!dateVal) return String(fallback || '');
+    try {
+        const d = new Date(dateVal);
+        if (isNaN(d.getTime())) return String(fallback || '');
+        return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric' }).format(d);
+    } catch {
+        return String(fallback || '');
+    }
+};
 
+const formatTripRange = (startVal, endVal) => {
+    if (!startVal) return 'Schedule TBD';
+    try {
+        const s = new Date(startVal);
+        const e = endVal ? new Date(endVal) : s;
+        if (isNaN(s.getTime())) return String(startVal);
+        const fmt = (d, opts) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', ...opts }).format(d);
+        const sStr = fmt(s, { day: 'numeric', month: 'short', year: 'numeric' });
+        const eStr = fmt(e, { day: 'numeric', month: 'short', year: 'numeric' });
+        if (sStr === eStr) return sStr;
+        const sMY = fmt(s, { month: 'short', year: 'numeric' });
+        const eMY = fmt(e, { month: 'short', year: 'numeric' });
+        if (sMY === eMY) {
+            return `${fmt(s, { day: 'numeric' })}–${eStr}`;
+        }
+        return `${fmt(s, { day: 'numeric', month: 'short' })} – ${eStr}`;
+    } catch {
+        return String(startVal);
+    }
+};
+
+const getInitials = (name) => {
+    const parts = String(name || 'VG').trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'VG';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+};
+
+const parseTimeTo24 = (rawStr) => {
+    const s = String(rawStr || '').trim();
+    if (!s || /^apg$/i.test(s)) return '';
+    const m12 = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (m12) {
+        let hh = parseInt(m12[1], 10);
+        const mm = m12[2];
+        const mer = m12[3].toUpperCase();
+        if (mer === 'PM' && hh < 12) hh += 12;
+        if (mer === 'AM' && hh === 12) hh = 0;
+        return `${String(hh).padStart(2, '0')}:${mm}`;
+    }
+    const m24 = s.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    if (m24) {
+        return `${String(parseInt(m24[1], 10)).padStart(2, '0')}:${m24[2]}`;
+    }
+    return '';
+};
+
+const format24To12 = (hhmm) => {
+    const m = String(hhmm || '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    if (!m) return hhmm;
+    let hh = parseInt(m[1], 10);
+    const mm = m[2];
+    const ampm = hh >= 12 ? 'PM' : 'AM';
+    hh = hh % 12 || 12;
+    return `${String(hh).padStart(2, '0')}:${mm} ${ampm}`;
+};
+
+const shortStayLabel = (stayType) => {
+    const s = String(stayType || '').toLowerCase();
+    if (s.includes('hold')) return 'Hold';
+    if (s.includes('local')) return 'Local';
+    return 'Return';
+};
+
+const isBusModel = (modelStr) => /traveller|tempo|bus|coach|urbania|mini/i.test(String(modelStr || ''));
+
+function VehicleSilhouette({ isBus }) {
     return (
-        <div ref={wrapperRef} style={{ position: 'relative', width: '100%' }}>
-            <div
-                onClick={() => { setIsOpen(!isOpen); setSearch(''); }}
-                style={{
-                    ...inputStyle,
-                    height: '36px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    cursor: 'pointer',
-                    color: isSelected ? '#34d399' : 'rgba(255,255,255,0.7)',
-                    border: isSelected ? '1px solid rgba(52, 211, 153, 0.45)' : '1px solid rgba(255,255,255,0.15)',
-                    fontWeight: isSelected ? '800' : '600',
-                    background: isSelected ? 'rgba(52, 211, 153, 0.08)' : '#070d18',
-                    gap: '4px'
-                }}
-                title={day.driverName ? `${day.driverName} (${day.driverPhone || ''})` : 'Search & Select Driver'}
-            >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '11.5px', flex: 1 }}>
-                    {day.driverName ? `👤 ${day.driverName}` : (day.driverId === 'custom' ? '👤 Custom Driver' : '-- Select Driver (Search) --')}
-                </span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                    {isSelected && onClearDriver && (
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onClearDriver();
-                                setIsOpen(false);
-                            }}
-                            title="Remove / Clear Driver from this row"
-                            style={{
-                                background: 'rgba(239, 68, 68, 0.22)',
-                                border: '1px solid rgba(239, 68, 68, 0.45)',
-                                color: '#fca5a5',
-                                borderRadius: '4px',
-                                width: '18px',
-                                height: '18px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                cursor: 'pointer',
-                                fontSize: '10px',
-                                fontWeight: '900',
-                                padding: 0
-                            }}
-                        >
-                            ✕
-                        </button>
-                    )}
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '3px', opacity: 0.65 }}>
-                        <Search size={12} />
-                        <span style={{ fontSize: '8px' }}>▼</span>
-                    </span>
-                </span>
-            </div>
-
-            {isOpen && (
-                <div style={{
-                    position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 999999,
-                    background: '#0d1829', border: '1px solid #34d399', borderRadius: '8px',
-                    boxShadow: '0 12px 30px rgba(0,0,0,0.85)', marginTop: '4px', maxHeight: '250px',
-                    display: 'flex', flexDirection: 'column', overflow: 'hidden'
-                }}>
-                    <div style={{ padding: '6px', background: '#09111e', borderBottom: '1px solid rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Search size={13} color="#34d399" />
-                        <input
-                            type="text"
-                            autoFocus
-                            placeholder="Type driver name or phone..."
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ width: '100%', background: 'transparent', border: 'none', color: 'white', fontSize: '11.5px', outline: 'none' }}
-                        />
-                        {search && (
-                            <button type="button" onClick={(e) => { e.stopPropagation(); setSearch(''); }} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', cursor: 'pointer', fontSize: '11px' }}>✕</button>
-                        )}
-                    </div>
-                    <div style={{ overflowY: 'auto', flex: 1, padding: '4px' }}>
-                        {isSelected && onClearDriver && (
-                            <div
-                                onClick={() => { onClearDriver(); setIsOpen(false); }}
-                                style={{
-                                    padding: '6px 8px',
-                                    marginBottom: '4px',
-                                    borderRadius: '5px',
-                                    cursor: 'pointer',
-                                    background: 'rgba(239, 68, 68, 0.14)',
-                                    border: '1px solid rgba(239, 68, 68, 0.35)',
-                                    color: '#fca5a5',
-                                    fontSize: '11px',
-                                    fontWeight: '800',
-                                    textAlign: 'center'
-                                }}
-                            >
-                                🚫 Remove / Clear Driver
-                            </div>
-                        )}
-                        <div
-                            onClick={() => { onSelectCustom(); setIsOpen(false); }}
-                            style={{ padding: '7px 8px', marginBottom: '4px', borderBottom: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer', color: '#fbbf24', fontSize: '11.5px', fontWeight: '800', textAlign: 'center', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.08)' }}
-                            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(245, 158, 11, 0.18)'}
-                            onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(245, 158, 11, 0.08)'}
-                        >
-                            + Other / Outsourced Driver (Custom)
-                        </div>
-                        {filteredDrivers.length > 0 ? (
-                            filteredDrivers.map(drv => (
-                                <div
-                                    key={drv._id}
-                                    onClick={() => { onSelectDriver(drv); setIsOpen(false); }}
-                                    style={{
-                                        padding: '6px 8px', borderRadius: '5px', cursor: 'pointer',
-                                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                        background: day.driverId === drv._id ? 'rgba(52, 211, 153, 0.15)' : 'transparent'
-                                    }}
-                                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(52, 211, 153, 0.2)'}
-                                    onMouseLeave={(e) => e.currentTarget.style.background = day.driverId === drv._id ? 'rgba(52, 211, 153, 0.15)' : 'transparent'}
-                                >
-                                    <span style={{ fontWeight: '800', color: '#34d399', fontSize: '12px' }}>👤 {drv.name}</span>
-                                    <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.55)' }}>{drv.mobile || drv.phone}</span>
-                                </div>
-                            ))
-                        ) : (
-                            <div style={{ padding: '12px', textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontSize: '11px' }}>No drivers found for "{search}"</div>
-                        )}
-                    </div>
-                </div>
-            )}
-        </div>
-    );
-}
-
-// Searchable Vehicle Combobox
-function VehicleSelectDropdown({ day, idx, vehiclesList, outsideVehiclesList, getVehicleConflict, onSelectVehicle, onSelectCustom, onClearVehicle }) {
-    const [isOpen, setIsOpen] = useState(false);
-    const [search, setSearch] = useState('');
-    const wrapperRef = useRef(null);
-
-    useEffect(() => {
-        const handleClickOutside = (e) => {
-            if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
-                setIsOpen(false);
-            }
-        };
-        if (isOpen) document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [isOpen]);
-
-    const q = search.trim().toLowerCase();
-    const companyVehicles = (vehiclesList || []).filter(v => !v.isOutsideCar);
-    const filteredCompany = companyVehicles.filter(v => {
-        if (!q) return true;
-        const num = (v.carNumber || '').toLowerCase();
-        const model = (v.model || v.carType || '').toLowerCase();
-        return num.includes(q) || model.includes(q);
-    });
-
-    const filteredOutside = (outsideVehiclesList || []).filter(v => {
-        if (!q) return false;
-        const num = (v.carNumber || v.plateNumber || '').toLowerCase();
-        const owner = (v.ownerName || v.vendorName || '').toLowerCase();
-        const model = (v.carType || v.model || '').toLowerCase();
-        return num.includes(q) || owner.includes(q) || model.includes(q);
-    });
-
-    const isSelected = Boolean(day.vehicleNumber) || Boolean(day.isOutsideCar);
-
-    return (
-        <div ref={wrapperRef} style={{ position: 'relative', width: '100%' }}>
-            <div
-                onClick={() => { setIsOpen(!isOpen); setSearch(''); }}
-                style={{
-                    ...inputStyle,
-                    height: '36px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    cursor: 'pointer',
-                    color: isSelected ? '#38bdf8' : 'rgba(255,255,255,0.7)',
-                    border: isSelected ? '1px solid rgba(56, 189, 248, 0.45)' : '1px solid rgba(255,255,255,0.15)',
-                    fontWeight: isSelected ? '800' : '600',
-                    background: isSelected ? 'rgba(56, 189, 248, 0.08)' : '#070d18',
-                    gap: '4px'
-                }}
-                title={day.vehicleNumber ? `${day.vehicleNumber} (${day.vehicleType || 'Cab'})` : 'Search & Select Vehicle'}
-            >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '11.5px', flex: 1 }}>
-                    {day.isOutsideCar
-                        ? (day.vehicleNumber && day.vehicleNumber !== 'OUTSIDE-CAR'
-                            ? `🏢 ${day.vehicleNumber}`
-                            : (day.ownerName && day.ownerName !== 'Outside Vendor'
-                                ? `🏢 ${day.ownerName}${day.buyAmount ? ` (₹${day.buyAmount})` : ''}`
-                                : `🏢 Outside Car${day.buyAmount ? ` (₹${day.buyAmount})` : ''}`))
-                        : (isSelected ? `🚗 ${day.vehicleNumber}` : '-- Select Vehicle (Search) --')
-                    }
-                </span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                    {isSelected && onClearVehicle && (
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onClearVehicle();
-                                setIsOpen(false);
-                            }}
-                            title="Remove / Clear Vehicle from this row"
-                            style={{
-                                background: 'rgba(239, 68, 68, 0.22)',
-                                border: '1px solid rgba(239, 68, 68, 0.45)',
-                                color: '#fca5a5',
-                                borderRadius: '4px',
-                                width: '18px',
-                                height: '18px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                cursor: 'pointer',
-                                fontSize: '10px',
-                                fontWeight: '900',
-                                padding: 0
-                            }}
-                        >
-                            ✕
-                        </button>
-                    )}
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '3px', opacity: 0.65 }}>
-                        <Search size={12} />
-                        <span style={{ fontSize: '8px' }}>▼</span>
-                    </span>
-                </span>
-            </div>
-
-            {isOpen && (
-                <div style={{
-                    position: 'absolute', top: '100%', left: 0, minWidth: '280px', zIndex: 999999,
-                    background: '#0d1829', border: '1px solid #38bdf8', borderRadius: '8px',
-                    boxShadow: '0 12px 30px rgba(0,0,0,0.85)', marginTop: '4px', maxHeight: '270px',
-                    display: 'flex', flexDirection: 'column', overflow: 'hidden'
-                }}>
-                    <div style={{ padding: '6px', background: '#09111e', borderBottom: '1px solid rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <Search size={13} color="#38bdf8" />
-                        <input
-                            type="text"
-                            autoFocus
-                            placeholder="Search car number or model (e.g. 9836, Crysta)..."
-                            value={search}
-                            onChange={(e) => setSearch(e.target.value)}
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ width: '100%', background: 'transparent', border: 'none', color: 'white', fontSize: '11.5px', outline: 'none' }}
-                        />
-                        {search && (
-                            <button type="button" onClick={(e) => { e.stopPropagation(); setSearch(''); }} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', cursor: 'pointer', fontSize: '11px' }}>✕</button>
-                        )}
-                    </div>
-                    <div style={{ overflowY: 'auto', flex: 1, padding: '4px' }}>
-                        {isSelected && onClearVehicle && (
-                            <div
-                                onClick={() => { onClearVehicle(); setIsOpen(false); }}
-                                style={{
-                                    padding: '6px 10px',
-                                    marginBottom: '4px',
-                                    border: '1px solid rgba(239, 68, 68, 0.35)',
-                                    background: 'rgba(239, 68, 68, 0.14)',
-                                    cursor: 'pointer',
-                                    color: '#fca5a5',
-                                    fontSize: '11.5px',
-                                    fontWeight: '800',
-                                    textAlign: 'center',
-                                    borderRadius: '6px'
-                                }}
-                            >
-                                🚫 Remove / Clear Vehicle
-                            </div>
-                        )}
-                        {/* Outside Car Option on Top */}
-                        <div
-                            onClick={() => { onSelectCustom(); setIsOpen(false); }}
-                            style={{
-                                padding: '8px 10px',
-                                marginBottom: '4px',
-                                border: '1px solid rgba(245, 158, 11, 0.4)',
-                                background: 'rgba(245, 158, 11, 0.12)',
-                                cursor: 'pointer',
-                                color: '#fbbf24',
-                                fontSize: '12px',
-                                fontWeight: '900',
-                                textAlign: 'center',
-                                borderRadius: '6px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                gap: '6px'
-                            }}
-                            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(245, 158, 11, 0.25)'}
-                            onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(245, 158, 11, 0.12)'}
-                        >
-                            <span>🏢 + Other / Outsourced Vehicle (Custom)</span>
-                        </div>
-
-                        {filteredOutside.length > 0 && (
-                            <div style={{ marginBottom: '6px' }}>
-                                <div style={{ fontSize: '9.5px', color: '#c084fc', fontWeight: '800', textTransform: 'uppercase', padding: '3px 8px', letterSpacing: '0.4px' }}>
-                                    Market / Outside Cars ({filteredOutside.length})
-                                </div>
-                                {filteredOutside.map(veh => (
-                                    <div
-                                        key={veh._id || veh.carNumber}
-                                        onClick={() => {
-                                            onSelectVehicle({
-                                                _id: 'custom',
-                                                carNumber: veh.carNumber || veh.plateNumber,
-                                                carType: veh.carType || veh.model,
-                                                isOutsideCar: true,
-                                                ownerName: veh.ownerName || veh.vendorName,
-                                                buyAmount: veh.buyAmount || veh.dailyRate || veh.payout || '',
-                                                driverName: veh.driverName || veh.driver?.name,
-                                                driverPhone: veh.driverPhone || veh.driver?.mobile
-                                            });
-                                            setIsOpen(false);
-                                        }}
-                                        style={{ padding: '6px 8px', borderRadius: '5px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-                                        onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(192, 132, 252, 0.2)'}
-                                        onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                                    >
-                                        <div>
-                                            <span style={{ fontWeight: '800', color: '#c084fc', fontSize: '12px' }}>🏢 {veh.carNumber || veh.plateNumber}</span>
-                                            <span style={{ fontSize: '10.5px', color: 'rgba(255,255,255,0.6)', marginLeft: '6px' }}>{veh.ownerName || veh.vendorName}</span>
-                                        </div>
-                                        <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)' }}>{veh.carType || veh.model}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-
-                        {filteredCompany.length > 0 && (
-                            <div>
-                                <div style={{ fontSize: '9.5px', color: '#94a3b8', fontWeight: '800', textTransform: 'uppercase', padding: '3px 8px', letterSpacing: '0.4px' }}>
-                                    Company Fleet ({filteredCompany.length})
-                                </div>
-                                {filteredCompany.map(veh => {
-                                    const conflict = getVehicleConflict ? getVehicleConflict(veh.carNumber || veh._id, day.date) : null;
-                                    return (
-                                        <div
-                                            key={veh._id}
-                                            onClick={() => { onSelectVehicle(veh, conflict); setIsOpen(false); }}
-                                            style={{
-                                                padding: '6px 8px', borderRadius: '5px', cursor: 'pointer',
-                                                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                                background: day.vehicleId === veh._id ? 'rgba(56, 189, 248, 0.15)' : (conflict ? 'rgba(234, 179, 8, 0.08)' : 'transparent')
-                                            }}
-                                            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(56, 189, 248, 0.2)'}
-                                            onMouseLeave={(e) => e.currentTarget.style.background = day.vehicleId === veh._id ? 'rgba(56, 189, 248, 0.15)' : (conflict ? 'rgba(234, 179, 8, 0.08)' : 'transparent')}
-                                        >
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                                <span style={{ fontWeight: '800', color: '#38bdf8', fontSize: '12px' }}>🚗 {veh.carNumber}</span>
-                                                {conflict && (
-                                                    <span style={{
-                                                        fontSize: '8.5px',
-                                                        fontWeight: '900',
-                                                        color: '#facc15',
-                                                        background: 'rgba(234, 179, 8, 0.2)',
-                                                        border: '1px solid rgba(234, 179, 8, 0.45)',
-                                                        padding: '1px 5px',
-                                                        borderRadius: '4px'
-                                                    }} title={'Assigned to ' + (conflict.clientName || 'Another Guest') + ' on this date'}>
-                                                        ⚠️ Busy
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.55)' }}>{veh.carType || veh.model || 'Cab'}</span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-
-                        {filteredCompany.length === 0 && filteredOutside.length === 0 && (
-                            <div style={{ padding: '12px', textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontSize: '11px' }}>No vehicles found for "{search}"</div>
-                        )}
-                    </div>
-                </div>
-            )}
-        </div>
+        <svg className="lk-car-svg" viewBox="0 0 64 36" aria-hidden="true">
+            <path
+                fill="#acc7e1"
+                d={isBus
+                    ? 'M3 28V8Q3 4 8 4H44Q48 4 50 9L55 18 61 21V28Z'
+                    : 'M3 28V20L12 17 22 9H42L53 17 61 20V28Z'}
+            />
+            <path
+                fill="#233853"
+                d={isBus
+                    ? 'M7 8H18V17H7ZM21 8H32V17H21ZM36 8H45L50 17H36Z'
+                    : 'M16 17L24 11H31V17ZM34 11H41L49 17H34Z'}
+            />
+            <path stroke="#f2b633" strokeWidth="2" d="M3 22H60" />
+            <g fill="#0a101c" stroke="#8598ae" strokeWidth="2">
+                <circle cx="15" cy="28" r="5" />
+                <circle cx="50" cy="28" r="5" />
+            </g>
+        </svg>
     );
 }
 
@@ -469,29 +164,152 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
     const [driversList, setDriversList] = useState([]);
     const [vehiclesList, setVehiclesList] = useState([]);
     const [outsideVehiclesList, setOutsideVehiclesList] = useState([]);
+    const [sessionOutsideList, setSessionOutsideList] = useState([]);
     const [assignItinerary, setAssignItinerary] = useState([]);
+    const [freshBookingState, setFreshBookingState] = useState(null);
     const [companyDrsDuties, setCompanyDrsDuties] = useState([]);
-    const [conflictWarning, setConflictWarning] = useState(null);
-    const [copySuccessMsg, setCopySuccessMsg] = useState('');
-    const [savingAssignment, setSavingAssignment] = useState(false);
+    const [isLoadingData, setIsLoadingData] = useState(false);
+
+    const [panelOpen, setPanelOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 960 : true));
+    const [panelMode, setPanelMode] = useState('list'); // 'list' | 'review' | 'edit' | 'add' | 'add-review' | 'quick-vendor'
+    const [fleetTab, setFleetTab] = useState(1); // 1 = Company cars, 2 = Outside vendors
+    const [selectedVendorFilter, setSelectedVendorFilter] = useState('');
+    const [searchQuery, setSearchQuery] = useState('');
+
     const [selectedIndices, setSelectedIndices] = useState([]);
-    const [lastEditedRowIdx, setLastEditedRowIdx] = useState(null);
-    const [bulkAmountInput, setBulkAmountInput] = useState('');
+    const [reviewVehicle, setReviewVehicle] = useState(null);
+    const [reviewDriverId, setReviewDriverId] = useState('');
+    const [reviewCustomDriverName, setReviewCustomDriverName] = useState('');
+    const [reviewCustomDriverPhone, setReviewCustomDriverPhone] = useState('');
+    const [reviewBuyRate, setReviewBuyRate] = useState('');
+
+    const [editingRowIdx, setEditingRowIdx] = useState(null);
+    const [editForm, setEditForm] = useState({
+        time: '09:00 AM',
+        isApg: false,
+        duty: '',
+        pickupPoint: '',
+        stayType: 'Same Day Return',
+        amt: '',
+        buy: ''
+    });
+
+    const [additionDraft, setAdditionDraft] = useState(null); // { date, dayNo, time, duty, pickupPoint, stayType, amt }
+    const [quickVendorForm, setQuickVendorForm] = useState({
+        existingVendor: false,
+        owner: '',
+        mobile: '',
+        plate: '',
+        model: 'Innova Crysta',
+        person: '',
+        phone: ''
+    });
+
+    const [modalDialog, setModalDialog] = useState(null); // null | { type: 'change-driver', idx } | { type: 'history' } | { type: 'drs-preview' }
+    const [changeDriverForm, setChangeDriverForm] = useState({ selectVal: '', customName: '', customPhone: '' });
+    const [bulkAmtInput, setBulkAmtInput] = useState('');
+
+    const [changeLogs, setChangeLogs] = useState([]);
+    const [toastMsg, setToastMsg] = useState('');
+    const [conflictWarning, setConflictWarning] = useState(null);
+    const [savingAssignment, setSavingAssignment] = useState(false);
     const [viewingDutySlip, setViewingDutySlip] = useState(null);
+
+    const searchInputRef = useRef(null);
+    const editBuyInputRef = useRef(null);
+    const sideScrollRef = useRef(null);
+    const toastTimerRef = useRef(null);
+
+    const activeBooking = freshBookingState || booking;
+
+    const showToast = (msg) => {
+        setToastMsg(msg);
+        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = setTimeout(() => setToastMsg(''), 3200);
+    };
+
+    const addLog = (entry) => {
+        setChangeLogs(prev => [entry, ...prev]);
+    };
+
+    useEffect(() => {
+        return () => {
+            if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+        };
+    }, []);
 
     useEffect(() => {
         if (isOpen && booking) {
+            setPanelMode('list');
+            setSelectedVendorFilter('');
+            setSearchQuery('');
+            setAdditionDraft(null);
+            setModalDialog(null);
+            setChangeLogs([]);
+            setConflictWarning(null);
+            setSessionOutsideList([]);
+            setPanelOpen(typeof window !== 'undefined' ? window.innerWidth > 960 : true);
             loadFleetAndInit();
         }
     }, [isOpen, booking]);
 
+    useEffect(() => {
+        if (!isOpen) return;
+        const onKeyDown = (e) => {
+            if (e.ctrlKey || e.altKey || e.metaKey) return;
+            const tag = e.target?.tagName;
+            if (e.key === 'Escape') {
+                if (viewingDutySlip) {
+                    setViewingDutySlip(null);
+                    return;
+                }
+                if (modalDialog) {
+                    setModalDialog(null);
+                    return;
+                }
+                if (panelMode === 'add-review') {
+                    setPanelMode('add');
+                    return;
+                }
+                if (panelMode === 'add' || panelMode === 'review' || panelMode === 'quick-vendor' || panelMode === 'edit') {
+                    setAdditionDraft(null);
+                    setPanelMode('list');
+                    return;
+                }
+                if (panelOpen && typeof window !== 'undefined' && window.innerWidth <= 960) {
+                    setPanelOpen(false);
+                    return;
+                }
+                return;
+            }
+            if (modalDialog || viewingDutySlip) return;
+            if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+            if (e.key === '/' && !additionDraft) {
+                e.preventDefault();
+                setPanelMode('list');
+                setPanelOpen(true);
+                setTimeout(() => {
+                    searchInputRef.current?.focus();
+                    searchInputRef.current?.select();
+                }, 40);
+            }
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [isOpen, modalDialog, viewingDutySlip, panelMode, panelOpen, additionDraft]);
+
+    const scrollSideTop = () => {
+        if (sideScrollRef.current) sideScrollRef.current.scrollTop = 0;
+    };
+
     const loadFleetAndInit = async () => {
+        setIsLoadingData(true);
         try {
             const compId = companyId || (typeof booking?.company === 'object' ? booking?.company?._id : booking?.company);
             let dList = [];
             let vList = [];
             let outVList = [];
-            let freshBooking = booking;
+            let freshBkg = booking;
 
             const bookingPromise = (booking?._id && (!Array.isArray(booking.drsDuties) || booking.drsDuties.length === 0 || typeof booking.drsDuties[0] !== 'object'))
                 ? axios.get(`/api/bookings/single/${booking._id}`).catch(() => null)
@@ -508,16 +326,16 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 vList = Array.isArray(vRes.data) ? vRes.data : (vRes.data?.vehicles || []);
                 outVList = Array.isArray(outVRes.data) ? outVRes.data : (outVRes.data?.vehicles || []);
                 if (bRes && bRes.data) {
-                    freshBooking = bRes.data;
+                    freshBkg = bRes.data;
                 }
+                setFreshBookingState(freshBkg);
                 setDriversList(dList);
                 setVehiclesList(vList);
                 setOutsideVehiclesList(outVList);
 
-                // Fetch company DRS duties to check master calendar conflicts across trip dates
                 try {
-                    const rawFrom = booking?.travelStartDate || booking?.dates?.from || booking?.startDate || (Array.isArray(booking?.itinerary) && booking.itinerary[0]?.date) || (freshBooking?.travelStartDate || freshBooking?.itinerary?.[0]?.date);
-                    const rawTo = booking?.travelEndDate || booking?.dates?.to || booking?.endDate || (Array.isArray(booking?.itinerary) && booking.itinerary[booking.itinerary.length - 1]?.date) || (freshBooking?.travelEndDate || freshBooking?.itinerary?.[freshBooking?.itinerary?.length - 1]?.date) || rawFrom;
+                    const rawFrom = freshBkg?.travelStartDate || freshBkg?.dates?.from || freshBkg?.startDate || freshBkg?.itinerary?.[0]?.date;
+                    const rawTo = freshBkg?.travelEndDate || freshBkg?.dates?.to || freshBkg?.endDate || freshBkg?.itinerary?.[freshBkg?.itinerary?.length - 1]?.date || rawFrom;
 
                     let fromStr = '';
                     let toStr = '';
@@ -539,97 +357,18 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     console.warn('[AssignDriverModal] Failed to fetch DRS duties for conflict check:', dErr);
                 }
             }
-            initAssignmentItinerary(vList, dList, freshBooking);
+            initAssignmentItinerary(vList, dList, freshBkg);
         } catch (err) {
             console.error('Error fetching fleet data for driver assignment:', err);
             initAssignmentItinerary([], [], booking);
+        } finally {
+            setIsLoadingData(false);
         }
     };
 
-    const formatTripDate = (dateVal) => {
-        if (!dateVal) return '';
-        try {
-            const d = new Date(dateVal);
-            if (isNaN(d.getTime())) return String(dateVal);
-            return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-        } catch {
-            return String(dateVal);
-        }
-    };
-
-    const showTemporaryCopyBanner = (msg) => {
-        setCopySuccessMsg(msg);
-        setTimeout(() => setCopySuccessMsg(''), 3500);
-    };
-
-    const uniqueVendorsList = useMemo(() => {
-        const set = new Set();
-        (outsideVehiclesList || []).forEach(v => {
-            if (v.ownerName?.trim()) set.add(v.ownerName.trim());
-            if (v.vendorName?.trim()) set.add(v.vendorName.trim());
-        });
-        (vehiclesList || []).forEach(v => {
-            if (v.ownerName?.trim()) set.add(v.ownerName.trim());
-        });
-        (assignItinerary || []).forEach(day => {
-            if (day.ownerName?.trim()) set.add(day.ownerName.trim());
-        });
-        return Array.from(set).sort();
-    }, [outsideVehiclesList, vehiclesList, assignItinerary]);
-
-    const findMatchingOutsideVendor = (inputPlate) => {
-        if (!inputPlate) return null;
-        const clean = String(inputPlate).split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-        if (!clean || clean.length < 4) return null;
-
-        const isRealVendor = (name) => {
-            const s = String(name || '').trim();
-            return Boolean(s && !/^(outside\s*vendor|outside|other)$/i.test(s));
-        };
-
-        const candidates = [];
-        (outsideVehiclesList || []).forEach(v => {
-            const vPlate = String(v.carNumber || v.plateNumber || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-            const owner = String(v.ownerName || v.vendorName || '').trim();
-            if (vPlate === clean && isRealVendor(owner)) {
-                candidates.push({
-                    ownerName: owner,
-                    driverName: v.driverName || v.driver?.name || '',
-                    driverPhone: v.driverPhone || v.driver?.mobile || '',
-                    vehicleType: v.carType || v.model || '',
-                    _ts: new Date(v.createdAt || v.updatedAt || 0).getTime() || 0
-                });
-            }
-        });
-
-        (vehiclesList || []).forEach(v => {
-            if (!v.ownerName) return;
-            const vPlate = String(v.carNumber || v.plateNumber || '').split('#')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-            const owner = String(v.ownerName || '').trim();
-            if (vPlate === clean && isRealVendor(owner)) {
-                candidates.push({
-                    ownerName: owner,
-                    driverName: v.driverName || '',
-                    driverPhone: v.driverPhone || '',
-                    vehicleType: v.carType || v.model || '',
-                    _ts: new Date(v.updatedAt || v.createdAt || 0).getTime() || 0
-                });
-            }
-        });
-
-        if (candidates.length === 0) return null;
-        candidates.sort((a, b) => b._ts - a._ts);
-        return candidates[0];
-    };
-
-    const initAssignmentItinerary = (currentVehicles = vehiclesList, currentDrivers = driversList, activeBooking = booking) => {
-        const bkg = activeBooking || booking;
+    const initAssignmentItinerary = (currentVehicles = vehiclesList, currentDrivers = driversList, targetBkg = booking) => {
+        const bkg = targetBkg || booking;
         if (!bkg) return;
-
-        const toAssignDateStr = (val) => {
-            if (!val) return '';
-            return toISTDateString(val) || (typeof val === 'string' && val.length >= 10 ? val.slice(0, 10) : '');
-        };
 
         const startStr = toAssignDateStr(bkg.travelStartDate) || toAssignDateStr(new Date());
         const rawEndStr = toAssignDateStr(bkg.travelEndDate) || startStr;
@@ -672,7 +411,6 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         const usedDrsIds = new Set();
         const days = [];
 
-        // STRICT FIX: Tour days count is strictly defined by effectiveActiveDates (real booking dates)
         const tourDates = effectiveActiveDates.length > 0 ? effectiveActiveDates : (existingItin.map(it => toAssignDateStr(it.date)).filter(Boolean));
         const finalDates = tourDates.length > 0 ? tourDates : [allCalendarDates[0] || toAssignDateStr(new Date())];
         const finalDatesSet = new Set(finalDates);
@@ -681,14 +419,12 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         finalDates.forEach((defaultDateStr, dIdx) => {
             const dayNo = dIdx + 1;
 
-            // Find all DRS duties for this exact date
             const drsForThisDate = existingDrs.filter(dr => {
                 if (usedDrsIds.has(String(dr._id))) return false;
                 const dDateStr = toAssignDateStr(dr.date);
                 return dDateStr && dDateStr === defaultDateStr;
             }).sort((a, b) => (Number(a.carIndex) || 1) - (Number(b.carIndex) || 1));
 
-            // Find all itinerary items for this exact date first; fall back to dayNo only for undated/unmatched items
             const itinByDate = existingItin.filter(it => toAssignDateStr(it.date) === defaultDateStr);
             const itinForThisDate = itinByDate.length > 0
                 ? itinByDate
@@ -697,10 +433,6 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     return (!itDateStr || !finalDatesSet.has(itDateStr)) && Number(it.dayNo) === dayNo;
                 });
 
-            // Per-date car count:
-            // - If DRS duties already exist for this date, use their exact count (never inflate from peak day's numberOfCars).
-            // - If DRS duties exist elsewhere on the booking (so per-day customization is active), unconfigured dates default to dayItinCars or 1.
-            // - Only fall back to global bkgCarsCount when no DRS duties exist on the booking yet.
             const dayItinCars = itinForThisDate.reduce((sum, it) => sum + Math.max(1, Number(it.quantity || it.vehicleCount) || 1), 0);
             const carsCountForDate = drsForThisDate.length > 0
                 ? drsForThisDate.length
@@ -719,7 +451,6 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 }
                 if (drsItem) usedDrsIds.add(String(drsItem._id));
 
-                // STRICT: Car 2, Car 3... should NEVER fall back to itinForThisDate[0] which causes copying Car 1's vehicle/driver!
                 const itinItem = itinForThisDate[cIdx] || (cIdx === 0 ? (itinForThisDate[0] || {}) : {});
 
                 const rawDrvId =
@@ -739,9 +470,11 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
 
                 const drvPhone =
                     drsItem?.driver?.mobile ||
+                    drsItem?.driver?.phone ||
                     drsItem?.driverMobile ||
                     itinItem.driverPhone ||
                     itinItem.driver?.mobile ||
+                    itinItem.driver?.phone ||
                     itinItem.driverMobile ||
                     '';
 
@@ -776,7 +509,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 let vehNum = '';
                 let effectiveVehId = '';
                 let effectiveVehNum = '';
-                let effectiveVehType = booking.vehicleType || 'Innova Crysta';
+                let effectiveVehType = bkg.vehicleType || 'Innova Crysta';
                 let ownerNameVal = '';
                 let buyAmtVal = '';
 
@@ -784,7 +517,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     effectiveVehId = 'custom';
                     const rawPlate = drsItem?.customCarNumber || itinItem.vehicleNumber || '';
                     effectiveVehNum = (rawPlate === 'OUTSIDE-CAR') ? '' : rawPlate;
-                    effectiveVehType = drsItem?.carType || itinItem.vehicleType || booking.vehicleType || 'Innova Crysta';
+                    effectiveVehType = drsItem?.carType || itinItem.vehicleType || bkg.vehicleType || 'Innova Crysta';
                     ownerNameVal = drsItem?.vendorName || itinItem.ownerName || itinItem.vendorName || '';
                     if (ownerNameVal === 'Outside Vendor') ownerNameVal = '';
                     buyAmtVal = (drsItem?.vendorPayout !== undefined && drsItem.vendorPayout !== 0) ? drsItem.vendorPayout : (itinItem.buyAmount || '');
@@ -794,12 +527,12 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     const matchedCompCar = matchFleetVehicle(rawVehId, vehNum, currentVehicles);
                     effectiveVehId = matchedCompCar ? String(matchedCompCar._id) : (rawVehId ? String(rawVehId) : '');
                     effectiveVehNum = matchedCompCar ? matchedCompCar.carNumber : vehNum;
-                    effectiveVehType = matchedCompCar ? (matchedCompCar.carType || matchedCompCar.model || booking.vehicleType || 'Innova Crysta') : (drsItem?.carType || itinItem.vehicleType || booking.vehicleType || 'Innova Crysta');
+                    effectiveVehType = matchedCompCar ? (matchedCompCar.carType || matchedCompCar.model || bkg.vehicleType || 'Innova Crysta') : (drsItem?.carType || itinItem.vehicleType || bkg.vehicleType || 'Innova Crysta');
                 }
 
                 const timeVal = drsItem?.pickupTime || drsItem?.time || itinItem.time || (itinForThisDate[0]?.time) || (dayNo === 1 ? '09:00 AM' : '10:00 AM');
-                const isApgVal = drsItem?.isApg !== undefined ? Boolean(drsItem.isApg) : Boolean(itinItem.isApg || (cIdx > 0 && itinForThisDate[0]?.isApg) || timeVal === 'APG');
-                const pickupVal = drsItem?.pickupPoint || drsItem?.hotel || drsItem?.hotelName || itinItem.pickupPoint || itinForThisDate[0]?.pickupPoint || booking.pickupLocation || '';
+                const isApgVal = drsItem?.isApg !== undefined ? Boolean(drsItem.isApg) : Boolean(itinItem.isApg || (cIdx > 0 && itinForThisDate[0]?.isApg) || /^apg$/i.test(String(timeVal || '').trim()));
+                const pickupVal = drsItem?.pickupPoint || drsItem?.hotel || drsItem?.hotelName || itinItem.pickupPoint || itinForThisDate[0]?.pickupPoint || bkg.pickupLocation || '';
                 const dutyVal =
                     drsItem?.duty ||
                     drsItem?.sightseeing ||
@@ -808,7 +541,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     itinItem.description ||
                     itinForThisDate[0]?.duty ||
                     itinForThisDate[0]?.description ||
-                    (booking.tripDetails && finalDates.length === 1 ? booking.tripDetails : '') ||
+                    (bkg.tripDetails && finalDates.length === 1 ? bkg.tripDetails : '') ||
                     '';
 
                 const dayRate = Number(itinItem.rate || itinForThisDate[0]?.rate) || 0;
@@ -819,7 +552,6 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 let amtVal = '';
                 if (drsItem?.revenue !== undefined && Number(drsItem.revenue) > 0) {
                     const existingRev = Number(drsItem.revenue);
-                    // Only normalize when a single existing duty still holds the multi-car day total
                     if (drsForThisDate.length <= 1 && dayCars > 1 && dayTotalAmt > 0 && existingRev === dayTotalAmt && perCarRate > 0) {
                         amtVal = perCarRate;
                     } else {
@@ -851,340 +583,149 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     km: itinItem.km || itinForThisDate[0]?.km || 0,
                     isAdditionalCar: cIdx > 0,
                     drsDutyObj: drsItem || null,
-                    stayType: (drsItem?.stayType || itinItem?.stayType || itinForThisDate[0]?.stayType) ? (drsItem?.stayType || itinItem?.stayType || itinForThisDate[0]?.stayType) : (String(dutyVal || '').toLowerCase().includes('local') || String(dutyVal || '').toLowerCase().includes('city') || String(dutyVal || '').toLowerCase().includes('airport') || finalDates.length === 1 ? 'Local' : 'Same Day Return')
+                    stayType: (drsItem?.stayType || itinItem?.stayType || itinForThisDate[0]?.stayType)
+                        ? (drsItem?.stayType || itinItem?.stayType || itinForThisDate[0]?.stayType)
+                        : (String(dutyVal || '').toLowerCase().includes('local') || String(dutyVal || '').toLowerCase().includes('city') || String(dutyVal || '').toLowerCase().includes('airport') || finalDates.length === 1 ? 'Local' : 'Same Day Return')
                 });
             }
         });
 
         setAssignItinerary(days);
-        setSelectedIndices([]);
-        setLastEditedRowIdx(null);
-        setBulkAmountInput('');
+        const pendingIndices = days.flatMap((r, i) => ((!r.vehicleNumber && !r.isOutsideCar) ? [i] : []));
+        setSelectedIndices(pendingIndices);
     };
 
-    const toggleRowSelect = (idx) => {
-        setSelectedIndices(prev => (prev.includes(idx) ? prev.filter(i => i !== idx) : [...prev, idx].sort((a, b) => a - b)));
-    };
-
-    const toggleSelectAll = () => {
-        if (selectedIndices.length === assignItinerary.length) {
-            setSelectedIndices([]);
-        } else {
-            setSelectedIndices(assignItinerary.map((_, i) => i));
-        }
-    };
-
-    const handleClearDayDriver = (dayIdx) => {
-        setLastEditedRowIdx(dayIdx);
-        setAssignItinerary(prev => prev.map((day, idx) => (idx !== dayIdx ? day : {
-            ...day,
-            driverId: '',
-            driverName: '',
-            driverPhone: ''
-        })));
-    };
-
-    const handleClearDayVehicle = (dayIdx) => {
-        setLastEditedRowIdx(dayIdx);
-        setAssignItinerary(prev => prev.map((day, idx) => (idx !== dayIdx ? day : {
-            ...day,
-            vehicleId: '',
-            vehicleNumber: '',
-            isOutsideCar: false,
-            ownerName: '',
-            buyAmount: ''
-        })));
-    };
-
-    const handleClearDayDriverAndVehicle = (dayIdx) => {
-        setLastEditedRowIdx(dayIdx);
-        setAssignItinerary(prev => prev.map((day, idx) => (idx !== dayIdx ? day : {
-            ...day,
-            driverId: '',
-            driverName: '',
-            driverPhone: '',
-            vehicleId: '',
-            vehicleNumber: '',
-            isOutsideCar: false,
-            ownerName: '',
-            buyAmount: ''
-        })));
-        showTemporaryCopyBanner(`Removed Driver & Vehicle from Row ${dayIdx + 1}`);
-    };
-
-    const handleClearSelectedDriversAndCars = () => {
-        if (selectedIndices.length === 0) return;
-        const targetSet = new Set(selectedIndices);
-        setAssignItinerary(prev => prev.map((day, idx) => (targetSet.has(idx) ? {
-            ...day,
-            driverId: '',
-            driverName: '',
-            driverPhone: '',
-            vehicleId: '',
-            vehicleNumber: '',
-            isOutsideCar: false,
-            ownerName: '',
-            buyAmount: ''
-        } : day)));
-        showTemporaryCopyBanner(`Removed Driver & Vehicle from ${selectedIndices.length} selected row(s)!`);
-    };
-
-    const handleCopyRowToSelected = (sourceIdx, mode = 'cab_only') => {
-        if (sourceIdx === null || sourceIdx === undefined || !assignItinerary[sourceIdx]) return;
-        if (selectedIndices.length === 0) {
-            alert('Please check at least 1 target row to copy into.');
-            return;
-        }
-        const targets = selectedIndices.filter(i => i !== sourceIdx);
-        if (targets.length === 0) {
-            alert('Please check the other target rows where you want to copy this entry.');
-            return;
-        }
-        const src = assignItinerary[sourceIdx];
-        const targetSet = new Set(targets);
-
-        const nextList = assignItinerary.map((day, idx) => {
-            if (!targetSet.has(idx)) return day;
-            if (mode === 'full') {
+    const companyFleetPool = useMemo(() => {
+        return (vehiclesList || [])
+            .filter(v => !v.isOutsideCar)
+            .map(v => {
+                const linkedDriver = (driversList || []).find(d =>
+                    (v.currentDriver && String(d._id) === String(v.currentDriver._id || v.currentDriver)) ||
+                    (d.vehicleNumber && normalizePlate(d.vehicleNumber) === normalizePlate(v.carNumber))
+                );
+                const defDriverName = v.currentDriver?.name || linkedDriver?.name || '';
+                const defDriverId = v.currentDriver?._id || linkedDriver?._id || '';
+                const defDriverPhone = v.currentDriver?.mobile || linkedDriver?.mobile || linkedDriver?.phone || '';
                 return {
-                    ...day,
-                    driverId: src.driverId || '',
-                    driverName: src.driverName || '',
-                    driverPhone: src.driverPhone || '',
-                    vehicleType: src.vehicleType || day.vehicleType,
-                    vehicleId: src.vehicleId || '',
-                    vehicleNumber: src.vehicleNumber || '',
-                    isOutsideCar: Boolean(src.isOutsideCar),
-                    ownerName: src.ownerName || '',
-                    buyAmount: src.buyAmount || '',
-                    time: src.time || day.time,
-                    isApg: Boolean(src.isApg),
-                    stayType: src.stayType || day.stayType,
-                    duty: src.duty !== undefined && src.duty !== '' ? src.duty : day.duty,
-                    pickupPoint: src.pickupPoint || day.pickupPoint,
-                    amount: (src.amount !== undefined && src.amount !== '' && Number(src.amount) > 0) ? src.amount : day.amount
+                    kind: 'company',
+                    key: `comp_${v._id}`,
+                    _id: v._id,
+                    plate: v.carNumber || '',
+                    model: v.carType || v.model || 'Cab',
+                    defaultDriverName: defDriverName,
+                    defaultDriverId: defDriverId,
+                    defaultDriverPhone: defDriverPhone,
+                    vendorName: '',
+                    sampleRate: 0,
+                    raw: v
                 };
-            }
-            return {
-                ...day,
-                driverId: src.driverId || '',
-                driverName: src.driverName || '',
-                driverPhone: src.driverPhone || '',
-                vehicleType: src.vehicleType || day.vehicleType,
-                vehicleId: src.vehicleId || '',
-                vehicleNumber: src.vehicleNumber || '',
-                isOutsideCar: Boolean(src.isOutsideCar),
-                ownerName: src.ownerName || '',
-                buyAmount: src.buyAmount || ''
-            };
-        });
-
-        setAssignItinerary(nextList);
-        showTemporaryCopyBanner(
-            mode === 'full'
-                ? `Copied full entry (Driver, Vehicle, Tour & Amount) from Day ${src.dayNo || (sourceIdx + 1)} to ${targets.length} selected row(s)!`
-                : `Copied Driver & Vehicle from Day ${src.dayNo || (sourceIdx + 1)} to ${targets.length} selected row(s)!`
-        );
-
-        const conflictsFound = [];
-        nextList.forEach((row, idx) => {
-            if (targetSet.has(idx) && row.vehicleNumber) {
-                const conf = getVehicleConflict(row.vehicleNumber, row.date);
-                if (conf) {
-                    conflictsFound.push({ date: row.date, carNumber: row.vehicleNumber, clientName: conf.clientName, duty: conf.duty, bookingId: conf.bookingId });
-                }
-            }
-        });
-        if (conflictsFound.length > 0) {
-            const c0 = conflictsFound[0];
-            setConflictWarning({
-                carNumber: c0.carNumber,
-                date: c0.date,
-                message: `Cab ${c0.carNumber} is already assigned on ${formatTripDate(c0.date)} to ${c0.clientName || 'Another Guest'} (${conflictsFound.length} conflict${conflictsFound.length > 1 ? 's' : ''} detected on Master Calendar).`
             });
-        }
-    };
+    }, [vehiclesList, driversList]);
 
-    const handleApplyBulkAmountToSelected = (amtVal) => {
-        if (selectedIndices.length === 0) return;
-        const num = Number(amtVal);
-        if (!Number.isFinite(num) || num <= 0) {
-            alert('Please enter a valid Amount (> 0) to apply.');
-            return;
-        }
-        const targetSet = new Set(selectedIndices);
-        setAssignItinerary(prev => prev.map((day, idx) => (targetSet.has(idx) ? { ...day, amount: num } : day)));
-        showTemporaryCopyBanner(`Applied ₹${num.toLocaleString('en-IN')} to ${selectedIndices.length} selected row(s)!`);
-    };
+    const outsideFleetPool = useMemo(() => {
+        const companyPlates = new Set(companyFleetPool.map(c => normalizePlate(c.plate)).filter(Boolean));
+        const map = new Map();
 
-    const handleUpdateDayDriver = (dayIdx, driverVal) => {
-        setLastEditedRowIdx(dayIdx);
-        const allDrivers = driversList || [];
-        let drvId = '';
-        let drvName = '';
-        let drvPhone = '';
-        let vehNum = '';
-        let vehId = '';
+        const pushRecord = (v, isSessionAdded = false) => {
+            const rawPlate = String(v.carNumber || v.plateNumber || '').split('#')[0].trim().toUpperCase();
+            const cleanPlate = (!rawPlate || rawPlate === 'OUTSIDE-CAR') ? '' : rawPlate;
+            const normP = normalizePlate(cleanPlate);
+            if (normP && companyPlates.has(normP)) return;
 
-        if (driverVal && driverVal !== '__custom__') {
-            const found = allDrivers.find(d => String(d._id) === String(driverVal));
-            if (found) {
-                drvId = found._id;
-                drvName = found.name;
-                drvPhone = found.mobile || found.phone || '';
-                if (found.vehicleNumber || found.vehicle?.carNumber) {
-                    vehNum = found.vehicleNumber || found.vehicle?.carNumber;
-                    vehId = found.vehicleId || found.vehicle?._id || '';
+            const owner = String(v.ownerName || v.vendorName || '').trim();
+            const cleanOwner = (!owner || /^(outside\s*vendor|outside|other)$/i.test(owner)) ? '' : owner;
+            if (!cleanPlate && !cleanOwner) return;
+
+            const key = normP ? `plate_${normP}` : `vendor_${cleanOwner.toLowerCase()}`;
+            const drvName = v.driverName || v.driver?.name || '';
+            const drvPhone = v.driverPhone || v.driver?.mobile || v.ownerPhone || '';
+            const model = v.carType || v.model || 'Cab';
+            const rate = Number(v.buyAmount || v.dailyRate || v.vendorPayout || v.payout) || 0;
+            const ts = isSessionAdded ? Date.now() : (new Date(v.updatedAt || v.createdAt || 0).getTime() || 0);
+
+            if (!map.has(key)) {
+                map.set(key, {
+                    kind: 'outside',
+                    key: `out_${key}`,
+                    _id: v._id || key,
+                    plate: cleanPlate || 'OUTSIDE-CAR',
+                    displayPlate: cleanPlate || `${cleanOwner || 'Outside'} (TBA)`,
+                    model,
+                    defaultDriverName: drvName,
+                    defaultDriverPhone: drvPhone,
+                    vendorName: cleanOwner || 'Outside Vendor',
+                    vendorPhone: v.ownerPhone || v.vendorMobile || '',
+                    sampleRate: rate,
+                    usageCount: 1,
+                    _ts: ts
+                });
+            } else {
+                const prev = map.get(key);
+                prev.usageCount += 1;
+                if (ts >= prev._ts) {
+                    if (cleanOwner) prev.vendorName = cleanOwner;
+                    if (drvName) prev.defaultDriverName = drvName;
+                    if (drvPhone) prev.defaultDriverPhone = drvPhone;
+                    if (rate > 0) prev.sampleRate = rate;
+                    if (model && model !== 'Cab') prev.model = model;
+                    prev._ts = ts;
+                } else {
+                    if (!prev.defaultDriverName && drvName) prev.defaultDriverName = drvName;
+                    if (!prev.defaultDriverPhone && drvPhone) prev.defaultDriverPhone = drvPhone;
+                    if (!prev.sampleRate && rate > 0) prev.sampleRate = rate;
                 }
             }
-        } else if (driverVal === '__custom__') {
-            drvId = 'custom';
-        }
-
-        setAssignItinerary(prev => prev.map((day, idx) => {
-            if (idx !== dayIdx) return day;
-            return {
-                ...day,
-                driverId: drvId,
-                driverName: drvName || (drvId === 'custom' ? day.driverName : ''),
-                driverPhone: drvPhone || (drvId === 'custom' ? day.driverPhone : ''),
-                vehicleNumber: vehNum || day.vehicleNumber,
-                vehicleId: vehId || day.vehicleId
-            };
-        }));
-    };
-
-    const handleUpdateDayVehicleSelect = (dayIdx, vehVal) => {
-        setLastEditedRowIdx(dayIdx);
-        const companyVehicles = (vehiclesList || []).filter(v => !v.isOutsideCar);
-        let vId = '';
-        let vNum = '';
-        let vType = '';
-
-        if (vehVal && vehVal !== '__custom__') {
-            const found = companyVehicles.find(v => String(v._id) === String(vehVal));
-            if (found) {
-                vId = found._id;
-                vNum = found.carNumber;
-                vType = found.carType || found.model || '';
-            }
-        } else if (vehVal === '__custom__') {
-            vId = 'custom';
-        }
-
-        setAssignItinerary(prev => prev.map((day, idx) => {
-            if (idx !== dayIdx) return day;
-            const isCustom = vId === 'custom';
-            return {
-                ...day,
-                vehicleId: vId,
-                vehicleNumber: isCustom ? (day.isOutsideCar && day.vehicleNumber !== 'OUTSIDE-CAR' ? day.vehicleNumber : '') : vNum,
-                vehicleType: vType || day.vehicleType,
-                isOutsideCar: isCustom,
-                ownerName: isCustom ? (day.isOutsideCar && day.ownerName !== 'Outside Vendor' ? day.ownerName : '') : '',
-                buyAmount: isCustom ? day.buyAmount : ''
-            };
-        }));
-    };
-
-    const handleAddCarForDate = (idx) => {
-        const target = assignItinerary[idx];
-        if (!target) return;
-        const newRow = {
-            dayNo: target.dayNo,
-            date: target.date,
-            time: target.time || '09:00 AM',
-            isApg: Boolean(target.isApg),
-            pickupPoint: target.pickupPoint || '',
-            duty: target.duty || '',
-            vehicleType: target.vehicleType || booking.vehicleType || 'Innova Crysta',
-            driverId: '',
-            driverName: '',
-            driverPhone: '',
-            vehicleId: '',
-            vehicleNumber: '',
-            isOutsideCar: false,
-            ownerName: '',
-            buyAmount: '',
-            amount: '',
-            km: target.km || 0,
-            isAdditionalCar: true,
-            stayType: target.stayType || 'Same Day Return'
         };
-        setAssignItinerary(prev => {
-            const next = [...prev];
-            next.splice(idx + 1, 0, newRow);
-            return next;
+
+        (outsideVehiclesList || []).forEach(v => pushRecord(v, false));
+        (vehiclesList || []).forEach(v => {
+            if (v.ownerName) pushRecord(v, false);
         });
-        setSelectedIndices([]);
-        setLastEditedRowIdx(null);
-    };
+        (sessionOutsideList || []).forEach(v => pushRecord(v, true));
 
-    const handleRemoveCarRow = (idx) => {
-        setAssignItinerary(prev => prev.filter((_, i) => i !== idx));
-        setSelectedIndices([]);
-        setLastEditedRowIdx(null);
-    };
+        return Array.from(map.values()).sort((a, b) => (b.usageCount - a.usageCount) || a.displayPlate.localeCompare(b.displayPlate));
+    }, [outsideVehiclesList, vehiclesList, sessionOutsideList, companyFleetPool]);
 
-    const handleUpdateDayField = (dayIdx, field, val) => {
-        setLastEditedRowIdx(dayIdx);
-        setAssignItinerary(prev => prev.map((day, idx) => {
-            if (idx !== dayIdx) return day;
-            return {
-                ...day,
-                [field]: val
-            };
-        }));
-    };
-
-    // Helper to find existing duty conflict for a vehicle on a given date (from Master Calendar / DRS)
-    const getVehicleConflict = (carNoOrId, targetDateStr) => {
-        if (!carNoOrId || !targetDateStr || !companyDrsDuties || companyDrsDuties.length === 0) return null;
-        
-        const normTargetDate = (dStr) => {
-            if (!dStr) return '';
-            if (typeof dStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dStr.trim())) return dStr.trim();
-            try {
-                const d = new Date(dStr);
-                if (isNaN(d.getTime())) return String(dStr).slice(0, 10);
-                return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-            } catch {
-                return String(dStr).slice(0, 10);
+    const outsideVendorGroups = useMemo(() => {
+        const map = new Map();
+        outsideFleetPool.forEach(item => {
+            const vName = item.vendorName || 'Outside Vendor';
+            if (!map.has(vName)) {
+                map.set(vName, { name: vName, count: 0, usageScore: 0 });
             }
-        };
+            const g = map.get(vName);
+            g.count += 1;
+            g.usageScore += item.usageCount || 1;
+        });
+        return Array.from(map.values()).sort((a, b) => (b.usageScore - a.usageScore) || a.name.localeCompare(b.name));
+    }, [outsideFleetPool]);
 
-        const targetYMD = normTargetDate(targetDateStr);
-        const normPlate = (p) => String(p || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-        const vehObj = (vehiclesList || []).find(v => String(v._id) === String(carNoOrId));
-        const targetClean = normPlate(vehObj?.carNumber || carNoOrId);
-        if (!targetClean) return null;
+    const getExternalVehicleConflict = (carNoOrId, targetDateStr) => {
+        if (!carNoOrId || !targetDateStr || !companyDrsDuties || companyDrsDuties.length === 0) return null;
+        const targetYMD = toAssignDateStr(targetDateStr);
+        const targetClean = normalizePlate(carNoOrId);
+        if (!targetClean || targetClean === 'OUTSIDECAR') return null;
 
-        // Find in DRS duties matching date & vehicle, excluding current booking
         const found = companyDrsDuties.find(d => {
-            // Exclude current booking duties
-            if (booking) {
-                if (booking.clientCode && d.bookingId && String(d.bookingId).trim() === String(booking.clientCode).trim()) return false;
-                if (booking._id && d.bookingRef) {
+            if (activeBooking) {
+                if (activeBooking.clientCode && d.bookingId && String(d.bookingId).trim() === String(activeBooking.clientCode).trim()) return false;
+                if (activeBooking.bookingId && d.bookingId && String(d.bookingId).trim() === String(activeBooking.bookingId).trim()) return false;
+                if (activeBooking._id && d.bookingRef) {
                     const bRefId = typeof d.bookingRef === 'object' ? d.bookingRef._id : d.bookingRef;
-                    if (String(bRefId) === String(booking._id)) return false;
+                    if (String(bRefId) === String(activeBooking._id)) return false;
                 }
             }
-            // Check date match
-            const dYMD = normTargetDate(d.date);
-            if (dYMD !== targetYMD) return false;
-
-            // Check vehicle match
-            const dutyVehNo = normPlate(d.carNo || d.vehicleNumber || (d.vehicle && (d.vehicle.carNumber || d.vehicle.plateNumber)));
-            const dutyVehId = d.vehicle && (d.vehicle._id || d.vehicle.id || (typeof d.vehicle === 'string' ? d.vehicle : ''));
-            if (targetClean && dutyVehNo && targetClean === dutyVehNo) return true;
-            if (d.vehicleNumber && targetClean && normPlate(d.vehicleNumber) === targetClean) return true;
+            if (toAssignDateStr(d.date) !== targetYMD) return false;
+            const dutyVehNo = normalizePlate(d.carNo || d.vehicleNumber || d.customCarNumber || d.vehicle?.carNumber);
+            const dutyVehId = d.vehicle && (d.vehicle._id || (typeof d.vehicle === 'string' ? d.vehicle : ''));
+            if (dutyVehNo && dutyVehNo === targetClean) return true;
             if (dutyVehId && String(dutyVehId) === String(carNoOrId)) return true;
             return false;
         });
 
         if (found) {
             return {
-                carNumber: found.carNo || found.vehicleNumber || (found.vehicle && found.vehicle.carNumber) || targetClean,
+                carNumber: found.carNo || found.vehicleNumber || found.customCarNumber || targetClean,
                 clientName: found.clientName || found.guestName || found.companyName || 'Another Guest',
                 duty: found.duty || found.route || 'Duty',
                 bookingId: found.bookingId || '',
@@ -1194,148 +735,159 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         return null;
     };
 
-    const triggerVehicleConflictWarning = (carNumber, dateStr, conf) => {
-        const dateFormatted = formatTripDate(dateStr);
-        setConflictWarning({
-            carNumber,
-            date: dateStr,
-            message: `Cab ${carNumber} is already assigned on ${dateFormatted} to ${conf.clientName || 'Another Guest'} (${conf.duty}${conf.bookingId ? ' • #' + conf.bookingId : ''})! Please check Master Calendar.`
-        });
-    };
+    const getExternalDriverConflict = (driverId, driverName, targetDateStr) => {
+        if (!targetDateStr || !companyDrsDuties || companyDrsDuties.length === 0) return null;
+        const cleanDrv = String(driverName || '').trim().toLowerCase();
+        if (!driverId && !cleanDrv) return null;
+        const targetYMD = toAssignDateStr(targetDateStr);
 
-    // Automatically scan itinerary days whenever companyDrsDuties or assignItinerary updates
-    useEffect(() => {
-        if (!companyDrsDuties || companyDrsDuties.length === 0 || !assignItinerary || assignItinerary.length === 0) return;
-        const conflictsFound = [];
-        assignItinerary.forEach(row => {
-            const carNo = row.vehicleNumber;
-            if (carNo) {
-                const conf = getVehicleConflict(carNo, row.date);
-                if (conf) {
-                    conflictsFound.push({
-                        date: row.date,
-                        carNumber: carNo,
-                        clientName: conf.clientName,
-                        duty: conf.duty,
-                        bookingId: conf.bookingId
-                    });
+        const found = companyDrsDuties.find(d => {
+            if (activeBooking) {
+                if (activeBooking.clientCode && d.bookingId && String(d.bookingId).trim() === String(activeBooking.clientCode).trim()) return false;
+                if (activeBooking.bookingId && d.bookingId && String(d.bookingId).trim() === String(activeBooking.bookingId).trim()) return false;
+                if (activeBooking._id && d.bookingRef) {
+                    const bRefId = typeof d.bookingRef === 'object' ? d.bookingRef._id : d.bookingRef;
+                    if (String(bRefId) === String(activeBooking._id)) return false;
                 }
             }
+            if (toAssignDateStr(d.date) !== targetYMD) return false;
+            const drId = d.driver && (d.driver._id || (typeof d.driver === 'string' ? d.driver : ''));
+            const drName = String(d.driver?.name || d.customDriverName || '').trim().toLowerCase();
+            if (driverId && driverId !== 'custom' && drId && String(drId) === String(driverId)) return true;
+            if (cleanDrv && drName && drName === cleanDrv) return true;
+            return false;
         });
 
-        if (conflictsFound.length > 0) {
-            const firstConf = conflictsFound[0];
-            const dateFormatted = formatTripDate(firstConf.date);
+        if (found) {
+            return {
+                clientName: found.clientName || found.guestName || 'Another Guest',
+                bookingId: found.bookingId || ''
+            };
+        }
+        return null;
+    };
+
+    const checkRowAvailability = (fleetItem, rowIdx, driverNameOverride = null, driverIdOverride = null) => {
+        const targetRow = assignItinerary[rowIdx];
+        if (!targetRow) return { free: false, reason: 'Invalid row' };
+        const dateYMD = toAssignDateStr(targetRow.date);
+        const targetPlate = normalizePlate(fleetItem.plate === 'OUTSIDE-CAR' ? '' : fleetItem.plate);
+        const effDriver = (driverNameOverride !== null ? driverNameOverride : fleetItem.defaultDriverName) || '';
+        const cleanDrv = effDriver.trim().toLowerCase();
+
+        // Check duplicate on same date within THIS booking (other row index)
+        for (let j = 0; j < assignItinerary.length; j++) {
+            if (j === rowIdx) continue;
+            const other = assignItinerary[j];
+            if (toAssignDateStr(other.date) !== dateYMD) continue;
+            const otherPlate = normalizePlate(other.vehicleNumber === 'OUTSIDE-CAR' ? '' : other.vehicleNumber);
+            if (targetPlate && otherPlate && targetPlate === otherPlate) {
+                return { free: false, reason: `Already assigned on ${formatShortDayLabel(other.date)}` };
+            }
+            if (fleetItem.kind === 'company' && fleetItem._id && other.vehicleId && String(fleetItem._id) === String(other.vehicleId)) {
+                return { free: false, reason: `Already assigned on ${formatShortDayLabel(other.date)}` };
+            }
+            if (cleanDrv && other.driverName && other.driverName.trim().toLowerCase() === cleanDrv) {
+                return { free: false, reason: `${effDriver} on another cab this day` };
+            }
+        }
+
+        // Check external company DRS duties
+        const extVeh = getExternalVehicleConflict(targetPlate || fleetItem._id, targetRow.date);
+        if (extVeh) {
+            return { free: false, reason: `Busy · ${extVeh.clientName}${extVeh.bookingId ? ` (#${extVeh.bookingId})` : ''}` };
+        }
+        if (fleetItem.kind === 'company' && cleanDrv) {
+            const extDrv = getExternalDriverConflict(driverIdOverride || fleetItem.defaultDriverId, effDriver, targetRow.date);
+            if (extDrv) {
+                return { free: false, reason: `${effDriver} busy · ${extDrv.clientName}` };
+            }
+        }
+
+        return { free: true, reason: '' };
+    };
+
+    const checkDateAddAvailability = (fleetItem, targetDateYMD, driverNameOverride = null, driverIdOverride = null) => {
+        const targetPlate = normalizePlate(fleetItem.plate === 'OUTSIDE-CAR' ? '' : fleetItem.plate);
+        const effDriver = (driverNameOverride !== null ? driverNameOverride : fleetItem.defaultDriverName) || '';
+        const cleanDrv = effDriver.trim().toLowerCase();
+
+        for (let j = 0; j < assignItinerary.length; j++) {
+            const r = assignItinerary[j];
+            if (toAssignDateStr(r.date) !== targetDateYMD) continue;
+            const rPlate = normalizePlate(r.vehicleNumber === 'OUTSIDE-CAR' ? '' : r.vehicleNumber);
+            if (targetPlate && rPlate && targetPlate === rPlate) {
+                return { free: false, reason: 'Vehicle already booked on this day' };
+            }
+            if (fleetItem.kind === 'company' && fleetItem._id && r.vehicleId && String(fleetItem._id) === String(r.vehicleId)) {
+                return { free: false, reason: 'Vehicle already booked on this day' };
+            }
+            if (cleanDrv && r.driverName && r.driverName.trim().toLowerCase() === cleanDrv) {
+                return { free: false, reason: `${effDriver} already booked on this day` };
+            }
+        }
+
+        const extVeh = getExternalVehicleConflict(targetPlate || fleetItem._id, targetDateYMD);
+        if (extVeh) return { free: false, reason: `Busy · ${extVeh.clientName}` };
+
+        if (fleetItem.kind === 'company' && cleanDrv) {
+            const extDrv = getExternalDriverConflict(driverIdOverride || fleetItem.defaultDriverId, effDriver, targetDateYMD);
+            if (extDrv) return { free: false, reason: `${effDriver} busy · ${extDrv.clientName}` };
+        }
+
+        return { free: true, reason: '' };
+    };
+
+    const isDriverFreeForSlot = (driverObj, rowIdx) => {
+        const targetRow = assignItinerary[rowIdx];
+        if (!targetRow || !driverObj) return true;
+        const dateYMD = toAssignDateStr(targetRow.date);
+        const drvName = (driverObj.name || '').trim().toLowerCase();
+        for (let j = 0; j < assignItinerary.length; j++) {
+            if (j === rowIdx) continue;
+            const other = assignItinerary[j];
+            if (toAssignDateStr(other.date) !== dateYMD) continue;
+            if ((other.driverId && String(other.driverId) === String(driverObj._id)) || (drvName && other.driverName?.trim().toLowerCase() === drvName)) {
+                return false;
+            }
+        }
+        return !getExternalDriverConflict(driverObj._id, driverObj.name, targetRow.date);
+    };
+
+    useEffect(() => {
+        if (!companyDrsDuties || companyDrsDuties.length === 0 || !assignItinerary || assignItinerary.length === 0) {
+            setConflictWarning(null);
+            return;
+        }
+        const conflicts = [];
+        assignItinerary.forEach((row) => {
+            if (row.vehicleNumber && row.vehicleNumber !== 'OUTSIDE-CAR') {
+                const c = getExternalVehicleConflict(row.vehicleNumber, row.date);
+                if (c) conflicts.push(c);
+            }
+        });
+        if (conflicts.length > 0) {
+            const c0 = conflicts[0];
             setConflictWarning({
-                carNumber: firstConf.carNumber,
-                date: firstConf.date,
-                message: `Cab ${firstConf.carNumber} is already assigned on ${dateFormatted} to ${firstConf.clientName || 'Another Guest'} (${firstConf.duty}${firstConf.bookingId ? ' • #' + firstConf.bookingId : ''})! (${conflictsFound.length} conflict${conflictsFound.length > 1 ? 's' : ''} detected on Master Calendar).`
+                message: `Cab ${c0.carNumber} is already assigned on ${formatShortDayLabel(c0.date)} to ${c0.clientName}${c0.bookingId ? ` (#${c0.bookingId})` : ''}${conflicts.length > 1 ? ` · +${conflicts.length - 1} more conflict(s)` : ''}`
             });
+        } else {
+            setConflictWarning(null);
         }
     }, [companyDrsDuties, assignItinerary]);
 
-    const handleCopyDayToAll = (sourceIdx = 0, mode = 'all') => {
-        const src = assignItinerary[sourceIdx];
-        if (!src) return;
+    // Totals & Validation
+    const agreedBookingTotal = useMemo(() => {
+        return Math.round(Number(activeBooking?.totalAmount || activeBooking?.packagePrice) || 0);
+    }, [activeBooking]);
 
-        const srcKey = src.date ? String(src.date).slice(0, 10) : `day_${src.dayNo}`;
-        const sourceCars = assignItinerary.filter(row => {
-            const k = row.date ? String(row.date).slice(0, 10) : `day_${row.dayNo}`;
-            return k === srcKey;
-        });
+    const assignedRowsTotal = useMemo(() => {
+        return Math.round((assignItinerary || []).reduce((acc, d) => acc + (Number(d.amount) || 0), 0));
+    }, [assignItinerary]);
 
-        if (sourceCars.length === 0) return;
-
-        const distinctDaysMap = new Map();
-        assignItinerary.forEach(row => {
-            const k = row.date ? String(row.date).slice(0, 10) : `day_${row.dayNo}`;
-            if (!distinctDaysMap.has(k)) {
-                distinctDaysMap.set(k, { key: k, dayNo: row.dayNo, date: row.date, rows: [] });
-            }
-            distinctDaysMap.get(k).rows.push(row);
-        });
-
-        const dayKeys = Array.from(distinctDaysMap.keys());
-        const srcDayIndex = dayKeys.indexOf(srcKey);
-        const newItinerary = [];
-
-        dayKeys.forEach((k, dIdx) => {
-            const dayData = distinctDaysMap.get(k);
-            const isSourceDay = k === srcKey;
-            const isBeforeSource = dIdx < srcDayIndex;
-
-            if (isSourceDay || (mode === 'below' && isBeforeSource)) {
-                dayData.rows.forEach(r => newItinerary.push(r));
-                return;
-            }
-
-            // Target day: replicate exact multi-car structure of sourceCars, BUT ONLY COPY DRIVER & VEHICLE!
-            sourceCars.forEach((srcCar, cIdx) => {
-                const existingCar = dayData.rows[cIdx] || dayData.rows[0] || {};
-                newItinerary.push({
-                    dayNo: dayData.dayNo,
-                    date: dayData.date,
-                    // Strictly PRESERVE target day's own time & APG - NEVER copy from Day 1 / srcCar!
-                    time: existingCar.time !== undefined && existingCar.time !== '' ? existingCar.time : (existingCar.isApg ? 'APG' : (dayData.dayNo === 1 ? '09:00 AM' : '10:00 AM')),
-                    isApg: existingCar.isApg !== undefined ? existingCar.isApg : false,
-                    // Strictly PRESERVE target day's own pickupPoint & duty - NEVER copy from Day 1 / srcCar!
-                    pickupPoint: existingCar.pickupPoint || '',
-                    duty: existingCar.duty || '',
-                    // ONLY copy Driver & Vehicle / Cab details:
-                    vehicleType: srcCar.vehicleType || existingCar.vehicleType || 'Innova Crysta',
-                    driverId: srcCar.driverId || '',
-                    driverName: srcCar.driverName || '',
-                    driverPhone: srcCar.driverPhone || '',
-                    vehicleId: srcCar.vehicleId || '',
-                    vehicleNumber: srcCar.vehicleNumber || '',
-                    isOutsideCar: Boolean(srcCar.isOutsideCar),
-                    ownerName: srcCar.ownerName || '',
-                    buyAmount: srcCar.buyAmount || '',
-                    // Strictly PRESERVE target day's own stayType & rate:
-                    stayType: existingCar.stayType || 'Same Day Return',
-                    amount: existingCar.amount !== undefined ? existingCar.amount : '',
-                    km: existingCar.km || 0,
-                    isAdditionalCar: cIdx > 0
-                });
-            });
-        });
-
-        setAssignItinerary(newItinerary);
-        const carCountText = sourceCars.length > 1 ? `${sourceCars.length} Cabs & Drivers` : 'Driver & Vehicle';
-        if (mode === 'all') {
-            showTemporaryCopyBanner(`Copied ${carCountText} from Day ${src.dayNo || (srcDayIndex + 1)} across all ${dayKeys.length} days! (Tours & Rates preserved)`);
-        } else {
-            showTemporaryCopyBanner(`Copied ${carCountText} from Day ${src.dayNo || (srcDayIndex + 1)} to days below!`);
-        }
-
-        // Check for conflicts across copied days
-        const conflictsFound = [];
-        newItinerary.forEach(row => {
-            const carNo = row.vehicleNumber;
-            if (carNo) {
-                const conf = getVehicleConflict(carNo, row.date);
-                if (conf) {
-                    conflictsFound.push({
-                        date: row.date,
-                        carNumber: carNo,
-                        clientName: conf.clientName,
-                        duty: conf.duty,
-                        bookingId: conf.bookingId
-                    });
-                }
-            }
-        });
-
-        if (conflictsFound.length > 0) {
-            const firstConf = conflictsFound[0];
-            const dateFormatted = formatTripDate(firstConf.date);
-            setConflictWarning({
-                carNumber: firstConf.carNumber,
-                date: firstConf.date,
-                message: `Vehicle assigned already, please check master calendar: Cab ${firstConf.carNumber} is already assigned on ${dateFormatted} to ${firstConf.clientName || 'Another Guest'} (${firstConf.bookingId ? '#' + firstConf.bookingId : ''})! (${conflictsFound.length} conflict${conflictsFound.length > 1 ? 's' : ''} detected on Master Calendar).`
-            });
-        }
-    };
+    const totalBuyAmount = useMemo(() => {
+        return Math.round((assignItinerary || []).reduce((acc, d) => acc + (d.isOutsideCar && Number(d.buyAmount) > 0 ? Number(d.buyAmount) : 0), 0));
+    }, [assignItinerary]);
 
     const missingAmountRows = useMemo(() => {
         return (assignItinerary || [])
@@ -1343,61 +895,651 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             .filter((_, i) => !(Number(assignItinerary[i]?.amount) > 0));
     }, [assignItinerary]);
 
-    const agreedBookingTotal = useMemo(() => {
-        return Math.round(Number(booking?.totalAmount || booking?.packagePrice) || 0);
-    }, [booking]);
+    const packageDifference = agreedBookingTotal > 0 ? (agreedBookingTotal - assignedRowsTotal) : 0;
+    const isTotalMismatch = agreedBookingTotal > 0 && packageDifference !== 0;
 
-    const assignedRowsTotal = useMemo(() => {
-        return Math.round((assignItinerary || []).reduce((acc, d) => acc + (Number(d.amount) || 0), 0));
+    // Distinct booking dates for "Add another cab" picker
+    const distinctBookingDates = useMemo(() => {
+        const seen = new Map();
+        assignItinerary.forEach(r => {
+            const ymd = toAssignDateStr(r.date);
+            if (ymd && !seen.has(ymd)) {
+                seen.set(ymd, { date: ymd, dayNo: r.dayNo, template: r });
+            }
+        });
+        return Array.from(seen.values());
     }, [assignItinerary]);
 
-    const amountDifference = agreedBookingTotal > 0 ? (assignedRowsTotal - agreedBookingTotal) : 0;
-    const isTotalMismatch = agreedBookingTotal > 0 && amountDifference !== 0;
+    const getCabNoForRow = (rowIdx) => {
+        const row = assignItinerary[rowIdx];
+        if (!row) return 1;
+        const ymd = toAssignDateStr(row.date);
+        return assignItinerary.slice(0, rowIdx + 1).filter(r => toAssignDateStr(r.date) === ymd).length;
+    };
 
+    const getTotalCarsOnDate = (rowIdx) => {
+        const row = assignItinerary[rowIdx];
+        if (!row) return 1;
+        const ymd = toAssignDateStr(row.date);
+        return assignItinerary.filter(r => toAssignDateStr(r.date) === ymd).length;
+    };
+
+    // Row Actions
+    const toggleRowSelect = (idx) => {
+        setSelectedIndices(prev => (prev.includes(idx) ? prev.filter(x => x !== idx) : [...prev, idx].sort((a, b) => a - b)));
+    };
+
+    const toggleSelectAll = (checked) => {
+        setSelectedIndices(checked ? assignItinerary.map((_, i) => i) : []);
+    };
+
+    const handleSelectPending = () => {
+        const pending = assignItinerary.flatMap((r, i) => ((!r.vehicleNumber && !r.isOutsideCar) ? [i] : []));
+        setSelectedIndices(pending.length > 0 ? pending : assignItinerary.map((_, i) => i));
+        setAdditionDraft(null);
+        setPanelMode('list');
+        setPanelOpen(true);
+    };
+
+    const handleClearSelected = () => {
+        if (!selectedIndices.some(i => assignItinerary[i]?.vehicleNumber || assignItinerary[i]?.driverName || assignItinerary[i]?.isOutsideCar)) {
+            showToast('Selected duties are already unassigned');
+            return;
+        }
+        if (!window.confirm('Clear selected vehicle and driver assignments?')) return;
+        const set = new Set(selectedIndices);
+        setAssignItinerary(prev => prev.map((r, i) => (set.has(i) ? {
+            ...r,
+            driverId: '',
+            driverName: '',
+            driverPhone: '',
+            vehicleId: '',
+            vehicleNumber: '',
+            isOutsideCar: false,
+            ownerName: '',
+            buyAmount: ''
+        } : r)));
+        addLog(`Cleared assignments · ${selectedIndices.map(i => formatShortDayLabel(assignItinerary[i]?.date)).join(', ')}`);
+        showToast(`Cleared ${selectedIndices.length} selected row(s)`);
+    };
+
+    const handleCopyFirstCabToSelectedOrAll = () => {
+        const srcIdx = assignItinerary.findIndex(r => r.vehicleNumber || r.driverName || r.isOutsideCar);
+        const effIdx = srcIdx >= 0 ? srcIdx : 0;
+        const src = assignItinerary[effIdx];
+        if (!src) return;
+        const targets = selectedIndices.length > 0
+            ? selectedIndices.filter(i => i !== effIdx)
+            : assignItinerary.map((_, i) => i).filter(i => i !== effIdx);
+        if (targets.length === 0) {
+            showToast('Select target days to copy cab & driver into');
+            return;
+        }
+        const targetSet = new Set(targets);
+        setAssignItinerary(prev => prev.map((r, i) => (targetSet.has(i) ? {
+            ...r,
+            driverId: src.driverId || '',
+            driverName: src.driverName || '',
+            driverPhone: src.driverPhone || '',
+            vehicleType: src.vehicleType || r.vehicleType,
+            vehicleId: src.vehicleId || '',
+            vehicleNumber: src.vehicleNumber || '',
+            isOutsideCar: Boolean(src.isOutsideCar),
+            ownerName: src.ownerName || '',
+            buyAmount: src.buyAmount || ''
+        } : r)));
+        addLog(`Copied ${src.vehicleNumber || 'cab'} · ${src.driverName || 'driver'} to ${targets.length} duty row(s)`);
+        showToast(`Copied Driver & Cab to ${targets.length} row(s)`);
+    };
+
+    const handleApplyBulkAmount = () => {
+        const num = Number(bulkAmtInput);
+        if (!Number.isFinite(num) || num <= 0 || selectedIndices.length === 0) {
+            showToast('Enter a valid amount (> 0)');
+            return;
+        }
+        const targetSet = new Set(selectedIndices);
+        setAssignItinerary(prev => prev.map((r, i) => (targetSet.has(i) ? { ...r, amount: num } : r)));
+        addLog(`Applied ${formatMoney(num)} · ${selectedIndices.map(i => formatShortDayLabel(assignItinerary[i]?.date)).join(', ')}`);
+        setBulkAmtInput('');
+        showToast(`Applied ${formatMoney(num)} to ${selectedIndices.length} row(s)`);
+    };
+
+    const handleRowTimeChange = (idx, hhmm) => {
+        if (!hhmm) return;
+        const formatted = format24To12(hhmm);
+        const prevTime = assignItinerary[idx]?.time || '';
+        if (prevTime !== formatted) {
+            addLog(`${formatShortDayLabel(assignItinerary[idx]?.date)} · Pickup ${prevTime} → ${formatted}`);
+            setAssignItinerary(prev => prev.map((r, i) => (i === idx ? { ...r, time: formatted, isApg: false } : r)));
+        }
+    };
+
+    const openRowAssign = (idx) => {
+        setSelectedIndices([idx]);
+        setAdditionDraft(null);
+        setPanelOpen(true);
+        scrollSideTop();
+        const r = assignItinerary[idx];
+        if (r && (r.isOutsideCar || r.ownerName)) {
+            setFleetTab(2);
+            setSelectedVendorFilter('');
+            setSearchQuery('');
+            const matchedOut = outsideFleetPool.find(item =>
+                (r.vehicleNumber && item.plate === r.vehicleNumber) ||
+                (r.ownerName && item.vendorName === r.ownerName)
+            );
+            if (matchedOut) {
+                openVehicleReview(matchedOut, [idx]);
+                return;
+            }
+        }
+        setPanelMode('list');
+    };
+
+    const openVehicleReview = (fleetItem, indicesOverride = null) => {
+        const targetIndices = indicesOverride || selectedIndices;
+        if (additionDraft) {
+            if (!additionDraft.time && !additionDraft.isApg) {
+                showToast('Choose a pickup time first');
+                return;
+            }
+            setReviewVehicle(fleetItem);
+            setReviewDriverId(fleetItem.kind === 'company' ? (fleetItem.defaultDriverId || '') : 'custom');
+            setReviewCustomDriverName(fleetItem.defaultDriverName || '');
+            setReviewCustomDriverPhone(fleetItem.defaultDriverPhone || '');
+            setReviewBuyRate(fleetItem.sampleRate > 0 ? String(fleetItem.sampleRate) : '');
+            setPanelMode('add-review');
+            setPanelOpen(true);
+            scrollSideTop();
+            return;
+        }
+        if (targetIndices.length === 0) {
+            showToast('Select one or more days first');
+            return;
+        }
+        setReviewVehicle(fleetItem);
+
+        // Pre-fill from existing selected row if same vehicle is already on that row
+        let initialDriverId = fleetItem.kind === 'company' ? (fleetItem.defaultDriverId || '') : 'custom';
+        let initialDriverName = fleetItem.defaultDriverName || '';
+        let initialDriverPhone = fleetItem.defaultDriverPhone || '';
+        let initialBuyRate = '';
+
+        if (targetIndices.length === 1) {
+            const row = assignItinerary[targetIndices[0]];
+            if (row && ((fleetItem.kind === 'company' && row.vehicleId === fleetItem._id) || (fleetItem.kind === 'outside' && row.vehicleNumber === fleetItem.plate))) {
+                if (row.driverId) initialDriverId = row.driverId;
+                if (row.driverName) initialDriverName = row.driverName;
+                if (row.driverPhone) initialDriverPhone = row.driverPhone;
+            }
+        }
+
+        if (fleetItem.kind === 'outside') {
+            const existingRates = targetIndices
+                .map(i => assignItinerary[i])
+                .filter(r => r && r.isOutsideCar && r.vehicleNumber === fleetItem.plate && Number(r.buyAmount) > 0)
+                .map(r => String(r.buyAmount));
+            if (existingRates.length === targetIndices.length && new Set(existingRates).size === 1) {
+                initialBuyRate = existingRates[0];
+            } else if (fleetItem.sampleRate > 0) {
+                initialBuyRate = String(fleetItem.sampleRate);
+            }
+        }
+
+        setReviewDriverId(initialDriverId);
+        setReviewCustomDriverName(initialDriverName);
+        setReviewCustomDriverPhone(initialDriverPhone);
+        setReviewBuyRate(initialBuyRate);
+        setPanelMode('review');
+        setPanelOpen(true);
+        scrollSideTop();
+    };
+
+    const handleCommitVehicleAssignment = (forceAll = false) => {
+        if (!reviewVehicle || selectedIndices.length === 0) return;
+        const isOutside = reviewVehicle.kind === 'outside';
+
+        let finalDriverId = '';
+        let finalDriverName = '';
+        let finalDriverPhone = '';
+        if (isOutside || reviewDriverId === 'custom') {
+            finalDriverId = 'custom';
+            finalDriverName = reviewCustomDriverName.trim();
+            finalDriverPhone = reviewCustomDriverPhone.trim();
+        } else {
+            const drvObj = (driversList || []).find(d => String(d._id) === String(reviewDriverId));
+            finalDriverId = drvObj ? String(drvObj._id) : '';
+            finalDriverName = drvObj?.name || reviewVehicle.defaultDriverName || '';
+            finalDriverPhone = drvObj?.mobile || drvObj?.phone || reviewVehicle.defaultDriverPhone || '';
+        }
+
+        const evals = selectedIndices.map(idx => ({
+            idx,
+            ...checkRowAvailability(reviewVehicle, idx, finalDriverName, finalDriverId)
+        }));
+        const targetEvals = forceAll ? evals : evals.filter(e => e.free);
+        if (targetEvals.length === 0) {
+            showToast('No available dates to assign for this vehicle');
+            return;
+        }
+
+        // Prevent assigning same car twice on same date in single booking even in forceAll
+        const targetDatesSet = new Set(targetEvals.map(e => toAssignDateStr(assignItinerary[e.idx]?.date)));
+        if (targetDatesSet.size < targetEvals.length) {
+            showToast('Choose only one duty per date for this car');
+            return;
+        }
+
+        const reqType = String(activeBooking?.vehicleType || '').trim();
+        const actualModel = String(reviewVehicle.model || '').trim();
+        const isReassign = targetEvals.some(e => {
+            const r = assignItinerary[e.idx];
+            return r && (r.vehicleNumber || r.isOutsideCar) && r.vehicleNumber !== reviewVehicle.plate;
+        });
+        const isTypeMismatch = reqType && actualModel && !actualModel.toLowerCase().includes(reqType.toLowerCase()) && !reqType.toLowerCase().includes(actualModel.toLowerCase());
+        if (isTypeMismatch && isReassign) {
+            if (!window.confirm(`Vehicle (${actualModel}) differs from requested ${reqType}. Confirm approved substitution?`)) return;
+        }
+
+        const buyVal = isOutside && reviewBuyRate !== '' ? Number(reviewBuyRate) : '';
+        const applySet = new Set(targetEvals.map(e => e.idx));
+
+        setAssignItinerary(prev => prev.map((r, i) => {
+            if (!applySet.has(i)) return r;
+            if (isOutside) {
+                return {
+                    ...r,
+                    vehicleId: 'custom',
+                    vehicleNumber: reviewVehicle.plate === 'OUTSIDE-CAR' ? '' : reviewVehicle.plate,
+                    vehicleType: reviewVehicle.model || r.vehicleType,
+                    isOutsideCar: true,
+                    ownerName: reviewVehicle.vendorName || '',
+                    buyAmount: buyVal !== '' ? buyVal : r.buyAmount,
+                    driverId: finalDriverName ? 'custom' : '',
+                    driverName: finalDriverName,
+                    driverPhone: finalDriverPhone
+                };
+            }
+            return {
+                ...r,
+                vehicleId: String(reviewVehicle._id),
+                vehicleNumber: reviewVehicle.plate,
+                vehicleType: reviewVehicle.model || r.vehicleType,
+                isOutsideCar: false,
+                ownerName: '',
+                buyAmount: '',
+                driverId: finalDriverId,
+                driverName: finalDriverName,
+                driverPhone: finalDriverPhone
+            };
+        }));
+
+        addLog(`Assigned ${reviewVehicle.displayPlate || reviewVehicle.plate} · ${finalDriverName || 'Driver TBA'} (${targetEvals.length} duties)`);
+        const remainingBusy = selectedIndices.filter(i => !applySet.has(i));
+        setSelectedIndices(remainingBusy);
+        setSearchQuery('');
+        setSelectedVendorFilter('');
+        setPanelMode('list');
+        if (typeof window !== 'undefined' && window.innerWidth <= 960) setPanelOpen(false);
+        showToast(`Assigned ${targetEvals.length} ${targetEvals.length === 1 ? 'duty' : 'duties'} · Click Save & Sync to DRS`);
+    };
+
+    // Row Edit Panel (`•••`)
+    const openEditDutyPanel = (idx, focusBuy = false) => {
+        const r = assignItinerary[idx];
+        if (!r) return;
+        setAdditionDraft(null);
+        setEditingRowIdx(idx);
+        setEditForm({
+            time: r.isApg ? 'APG' : (r.time || '09:00 AM'),
+            isApg: Boolean(r.isApg),
+            duty: r.duty || '',
+            pickupPoint: r.pickupPoint || '',
+            stayType: r.stayType || 'Same Day Return',
+            amt: r.amount !== undefined && r.amount !== '' ? String(r.amount) : '',
+            buy: r.buyAmount !== undefined && r.buyAmount !== '' ? String(r.buyAmount) : ''
+        });
+        setPanelMode('edit');
+        setPanelOpen(true);
+        scrollSideTop();
+        if (focusBuy) {
+            setTimeout(() => {
+                editBuyInputRef.current?.focus();
+                editBuyInputRef.current?.select();
+            }, 60);
+        }
+    };
+
+    const handleSaveEditDuty = (e) => {
+        e.preventDefault();
+        if (editingRowIdx === null) return;
+        const r = assignItinerary[editingRowIdx];
+        if (!r) return;
+        const isOutside = Boolean(r.isOutsideCar);
+        const amtNum = editForm.amt === '' ? 0 : Number(editForm.amt);
+        const buyNum = editForm.buy === '' ? '' : Number(editForm.buy);
+        const nextIsApg = Boolean(editForm.isApg) || /^apg$/i.test(String(editForm.time || '').trim());
+        const nextTime = nextIsApg ? 'APG' : (editForm.time.trim() || r.time || '09:00 AM');
+
+        let logMsg = `Edited duty · ${formatShortDayLabel(r.date)}`;
+        if (isOutside && buyNum !== r.buyAmount) {
+            logMsg = `Buy rate · ${formatShortDayLabel(r.date)} · ${r.vehicleNumber || 'Outside'} · ${r.buyAmount ? formatMoney(r.buyAmount, true) : 'Pending'} → ${buyNum !== '' ? formatMoney(buyNum, true) : 'Pending'}`;
+        }
+
+        setAssignItinerary(prev => prev.map((row, idx) => (idx !== editingRowIdx ? row : {
+            ...row,
+            time: nextTime,
+            isApg: nextIsApg,
+            duty: editForm.duty,
+            pickupPoint: editForm.pickupPoint,
+            stayType: editForm.stayType,
+            amount: amtNum > 0 ? amtNum : '',
+            buyAmount: isOutside ? buyNum : ''
+        })));
+
+        addLog(logMsg);
+        setPanelMode('list');
+        showToast('Duty updated · Save & Sync to DRS to apply');
+    };
+
+    const handleRemoveExtraRow = (idx) => {
+        const r = assignItinerary[idx];
+        if (!r || getTotalCarsOnDate(idx) <= 1) return;
+        if (!window.confirm(`Remove this extra cab on ${formatShortDayLabel(r.date)}?`)) return;
+        addLog(`Removed extra cab · ${formatShortDayLabel(r.date)}`);
+        setAssignItinerary(prev => prev.filter((_, i) => i !== idx));
+        setSelectedIndices([]);
+        setPanelMode('list');
+        showToast('Extra cab removed · Click Save & Sync to DRS');
+    };
+
+    const handleClearSingleRowAssignment = (idx) => {
+        const r = assignItinerary[idx];
+        if (!r) return;
+        setAssignItinerary(prev => prev.map((row, i) => (i !== idx ? row : {
+            ...row,
+            driverId: '',
+            driverName: '',
+            driverPhone: '',
+            vehicleId: '',
+            vehicleNumber: '',
+            isOutsideCar: false,
+            ownerName: '',
+            buyAmount: ''
+        })));
+        addLog(`Cleared cab & driver · ${formatShortDayLabel(r.date)}`);
+        setPanelMode('list');
+        showToast(`Cleared Driver & Vehicle for ${formatShortDayLabel(r.date)}`);
+    };
+
+    // Add Extra Cab Flow
+    const beginAddExtraCab = (targetDateYMD = null) => {
+        const fallbackDate = targetDateYMD || (selectedIndices.length === 1 ? toAssignDateStr(assignItinerary[selectedIndices[0]]?.date) : distinctBookingDates[0]?.date);
+        const foundDateObj = distinctBookingDates.find(d => d.date === fallbackDate) || distinctBookingDates[0];
+        if (!foundDateObj) return;
+        const tpl = foundDateObj.template;
+        setAdditionDraft({
+            date: foundDateObj.date,
+            dayNo: foundDateObj.dayNo,
+            time: tpl.isApg ? '10:00 AM' : (tpl.time || '10:00 AM'),
+            duty: tpl.duty || '',
+            pickupPoint: tpl.pickupPoint || '',
+            stayType: tpl.stayType || 'Same Day Return',
+            amt: ''
+        });
+        setSearchQuery('');
+        setSelectedVendorFilter('');
+        setPanelMode('add');
+        setPanelOpen(true);
+        scrollSideTop();
+    };
+
+    const handleCommitExtraCab = () => {
+        if (!additionDraft || !reviewVehicle) return;
+        const isOutside = reviewVehicle.kind === 'outside';
+        let finalDriverId = '';
+        let finalDriverName = '';
+        let finalDriverPhone = '';
+
+        if (isOutside || reviewDriverId === 'custom') {
+            finalDriverId = 'custom';
+            finalDriverName = reviewCustomDriverName.trim();
+            finalDriverPhone = reviewCustomDriverPhone.trim();
+        } else {
+            const drvObj = (driversList || []).find(d => String(d._id) === String(reviewDriverId));
+            finalDriverId = drvObj ? String(drvObj._id) : '';
+            finalDriverName = drvObj?.name || reviewVehicle.defaultDriverName || '';
+            finalDriverPhone = drvObj?.mobile || drvObj?.phone || reviewVehicle.defaultDriverPhone || '';
+        }
+
+        const availCheck = checkDateAddAvailability(reviewVehicle, additionDraft.date, finalDriverName, finalDriverId);
+        if (!availCheck.free) {
+            if (!window.confirm(`${availCheck.reason}. Still add as an extra cab on ${formatShortDayLabel(additionDraft.date)}?`)) return;
+        }
+
+        const buyVal = isOutside && reviewBuyRate !== '' ? Number(reviewBuyRate) : '';
+        const newRow = {
+            dayNo: additionDraft.dayNo,
+            date: additionDraft.date,
+            time: additionDraft.time || '10:00 AM',
+            isApg: false,
+            pickupPoint: additionDraft.pickupPoint || '',
+            duty: additionDraft.duty || '',
+            vehicleType: reviewVehicle.model || activeBooking?.vehicleType || 'Innova Crysta',
+            driverId: finalDriverName ? (finalDriverId || 'custom') : '',
+            driverName: finalDriverName,
+            driverPhone: finalDriverPhone,
+            vehicleId: isOutside ? 'custom' : String(reviewVehicle._id),
+            vehicleNumber: isOutside ? (reviewVehicle.plate === 'OUTSIDE-CAR' ? '' : reviewVehicle.plate) : reviewVehicle.plate,
+            isOutsideCar: isOutside,
+            ownerName: isOutside ? (reviewVehicle.vendorName || '') : '',
+            buyAmount: buyVal,
+            amount: additionDraft.amt ? Number(additionDraft.amt) : '',
+            km: 0,
+            isAdditionalCar: true,
+            drsDutyObj: null,
+            stayType: additionDraft.stayType || 'Same Day Return'
+        };
+
+        let insertAt = assignItinerary.length;
+        for (let idx = assignItinerary.length - 1; idx >= 0; idx--) {
+            if (toAssignDateStr(assignItinerary[idx].date) === additionDraft.date) {
+                insertAt = idx + 1;
+                break;
+            }
+        }
+
+        setAssignItinerary(prev => {
+            const next = [...prev];
+            next.splice(insertAt, 0, newRow);
+            return next;
+        });
+
+        addLog(`Added extra cab · ${formatShortDayLabel(additionDraft.date)} · ${reviewVehicle.displayPlate || reviewVehicle.plate}`);
+        setAdditionDraft(null);
+        setSelectedIndices([]);
+        setSearchQuery('');
+        setSelectedVendorFilter('');
+        setPanelMode('list');
+        if (typeof window !== 'undefined' && window.innerWidth <= 960) setPanelOpen(false);
+        showToast(`Extra cab added for ${formatShortDayLabel(additionDraft.date)} · Click Save & Sync to DRS`);
+    };
+
+    // Quick Vendor / Add Vehicle Form
+    const openQuickVendorPanel = (existing) => {
+        setQuickVendorForm({
+            existingVendor: existing,
+            owner: existing ? (outsideVendorGroups[0]?.name || '') : '',
+            mobile: '',
+            plate: '',
+            model: activeBooking?.vehicleType || 'Innova Crysta',
+            person: '',
+            phone: ''
+        });
+        setPanelMode('quick-vendor');
+        setPanelOpen(true);
+        scrollSideTop();
+    };
+
+    const handleSubmitQuickVendor = (e) => {
+        e.preventDefault();
+        const ownerClean = quickVendorForm.owner.trim();
+        const normP = normalizePlate(quickVendorForm.plate);
+        if (!ownerClean) {
+            showToast('Enter vendor / owner name');
+            return;
+        }
+        if (normP && normP.length < 4) {
+            showToast('Check vehicle registration plate format');
+            return;
+        }
+        if (normP && companyFleetPool.some(f => normalizePlate(f.plate) === normP)) {
+            showToast('This vehicle belongs to Company Cars tab');
+            return;
+        }
+        const formattedPlate = normP
+            ? normP.replace(/^([A-Z]{2})(\d{2})([A-Z]{1,3})(\d{4})$/, '$1-$2-$3-$4')
+            : '';
+
+        const syntheticEntry = {
+            _id: `sess_${Date.now()}`,
+            carNumber: formattedPlate || 'OUTSIDE-CAR',
+            model: quickVendorForm.model || 'Cab',
+            carType: quickVendorForm.model || 'Cab',
+            driverName: quickVendorForm.person.trim(),
+            driverPhone: quickVendorForm.phone.trim(),
+            ownerName: ownerClean,
+            ownerPhone: quickVendorForm.mobile.trim(),
+            isOutsideCar: true
+        };
+
+        setSessionOutsideList(prev => [syntheticEntry, ...prev]);
+        setFleetTab(2);
+        setSelectedVendorFilter(ownerClean);
+        setSearchQuery('');
+
+        const previewObj = {
+            kind: 'outside',
+            key: `out_${normP || Date.now()}`,
+            _id: syntheticEntry._id,
+            plate: formattedPlate || 'OUTSIDE-CAR',
+            displayPlate: formattedPlate || `${ownerClean} (TBA)`,
+            model: syntheticEntry.model,
+            defaultDriverName: syntheticEntry.driverName,
+            defaultDriverPhone: syntheticEntry.driverPhone,
+            vendorName: ownerClean,
+            sampleRate: 0
+        };
+
+        if (additionDraft || selectedIndices.length > 0) {
+            openVehicleReview(previewObj);
+        } else {
+            setPanelMode('list');
+            showToast(`Added ${previewObj.displayPlate} · Select days to assign`);
+        }
+    };
+
+    // Change Driver Modal on Row
+    const openChangeDriverModal = (idx) => {
+        const r = assignItinerary[idx];
+        if (!r) return;
+        const isOutside = Boolean(r.isOutsideCar);
+        setChangeDriverForm({
+            selectVal: isOutside ? 'custom' : (r.driverId || (r.driverName ? 'custom' : '')),
+            customName: r.driverName || '',
+            customPhone: r.driverPhone || ''
+        });
+        setModalDialog({ type: 'change-driver', idx });
+    };
+
+    const handleSubmitChangeDriver = (e) => {
+        e.preventDefault();
+        if (!modalDialog || modalDialog.type !== 'change-driver') return;
+        const idx = modalDialog.idx;
+        const r = assignItinerary[idx];
+        if (!r) return;
+        const isOutside = Boolean(r.isOutsideCar);
+
+        let nextId = '';
+        let nextName = '';
+        let nextPhone = '';
+
+        if (isOutside || changeDriverForm.selectVal === 'custom') {
+            nextId = 'custom';
+            nextName = changeDriverForm.customName.trim();
+            nextPhone = changeDriverForm.customPhone.trim();
+            if (!nextName) {
+                showToast('Enter driver name');
+                return;
+            }
+        } else {
+            const drv = (driversList || []).find(d => String(d._id) === String(changeDriverForm.selectVal));
+            if (!drv) {
+                showToast('Choose a driver');
+                return;
+            }
+            nextId = String(drv._id);
+            nextName = drv.name || '';
+            nextPhone = drv.mobile || drv.phone || '';
+        }
+
+        addLog(`${formatShortDayLabel(r.date)} · Driver ${r.driverName || 'None'} → ${nextName}`);
+        setAssignItinerary(prev => prev.map((row, i) => (i !== idx ? row : {
+            ...row,
+            driverId: nextId,
+            driverName: nextName,
+            driverPhone: nextPhone
+        })));
+        setModalDialog(null);
+        showToast(`Driver updated for ${formatShortDayLabel(r.date)}`);
+    };
+
+    // Save to Backend
     const handleSaveDriverAssignments = async (e) => {
         if (e && e.preventDefault) e.preventDefault();
         if (missingAmountRows.length > 0) {
-            const labels = missingAmountRows.slice(0, 6).map(r => `Day ${r.dayNo}`).join(', ');
+            const labels = missingAmountRows.slice(0, 6).map(r => formatShortDayLabel(r.date) || `Day ${r.dayNo}`).join(', ');
             const extra = missingAmountRows.length > 6 ? ` (+${missingAmountRows.length - 6} more)` : '';
-            alert(`Amount (₹) is required in all rows! ${missingAmountRows.length} row(s) missing Amount: ${labels}${extra}.\nPlease enter Amount (> 0) in every row before saving & syncing to DRS.`);
+            window.alert(`Amount (₹) is required in all rows!\nMissing Amount in: ${labels}${extra}.\n\nPlease enter Customer Amount (> 0) in every row before saving.`);
             return;
         }
         if (isTotalMismatch) {
-            if (amountDifference > 0) {
-                alert(
+            if (packageDifference < 0) {
+                window.alert(
                     `Amount limit exceeded!\n\n` +
-                    `Booking Agreed Total: ₹${agreedBookingTotal.toLocaleString('en-IN')}\n` +
-                    `Entered Duty Total: ₹${assignedRowsTotal.toLocaleString('en-IN')} (₹${amountDifference.toLocaleString('en-IN')} over limit)\n\n` +
-                    `Assigned total cannot exceed Booking Total (₹${agreedBookingTotal.toLocaleString('en-IN')}). To increase the package price, update the Lead/Booking total first.`
+                    `Booking Agreed Total: ${formatMoney(agreedBookingTotal)}\n` +
+                    `Package Allocated: ${formatMoney(assignedRowsTotal)} (${formatMoney(Math.abs(packageDifference))} over limit)\n\n` +
+                    `Assigned total cannot exceed Booking Total (${formatMoney(agreedBookingTotal)}). Update the Lead/Booking total first if package increased.`
                 );
             } else {
-                alert(
+                window.alert(
                     `Total amount mismatch!\n\n` +
-                    `Booking Agreed Total: ₹${agreedBookingTotal.toLocaleString('en-IN')}\n` +
-                    `Entered Duty Total: ₹${assignedRowsTotal.toLocaleString('en-IN')} (₹${Math.abs(amountDifference).toLocaleString('en-IN')} short)\n\n` +
-                    `All assigned rows must match the exact Booking Total of ₹${agreedBookingTotal.toLocaleString('en-IN')}.`
+                    `Booking Agreed Total: ${formatMoney(agreedBookingTotal)}\n` +
+                    `Package Allocated: ${formatMoney(assignedRowsTotal)} (${formatMoney(packageDifference)} remaining)\n\n` +
+                    `All assigned rows must match the exact Booking Total of ${formatMoney(agreedBookingTotal)}.`
                 );
             }
             return;
         }
+
         try {
             setSavingAssignment(true);
             const distinctDates = [];
             assignItinerary.forEach(d => {
-                const dStr = d.date ? String(d.date).slice(0, 10) : '';
-                if (dStr && !distinctDates.includes(dStr)) {
-                    distinctDates.push(dStr);
-                }
+                const dStr = toAssignDateStr(d.date);
+                if (dStr && !distinctDates.includes(dStr)) distinctDates.push(dStr);
             });
 
             const companyVehicles = (vehiclesList || []).filter(v => !v.isOutsideCar);
             const carCounterByDate = {};
             const normalizedItinerary = assignItinerary.map((d, idx) => {
-                const dStr = d.date ? String(d.date).slice(0, 10) : '';
+                const dStr = toAssignDateStr(d.date);
                 const dateKey = dStr || `day_${d.dayNo || idx + 1}`;
                 carCounterByDate[dateKey] = (carCounterByDate[dateKey] || 0) + 1;
                 const carIdx = carCounterByDate[dateKey];
                 const dateDayNo = dStr && distinctDates.includes(dStr) ? (distinctDates.indexOf(dStr) + 1) : (d.dayNo || idx + 1);
+
                 const rawOwnerClean = String(d.ownerName || '').trim();
                 const hasRealExtVendor = Boolean(rawOwnerClean && !/^(outside\s*vendor|company)$/i.test(rawOwnerClean));
                 const hasRealBuy = d.buyAmount !== undefined && d.buyAmount !== '' && Number(d.buyAmount) > 0;
@@ -1438,7 +1580,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     vehicleType: matched ? (matched.carType || matched.model || d.vehicleType) : d.vehicleType,
                     isOutsideCar: isOutside,
                     ownerName: isOutside ? (d.ownerName?.trim() || 'Outside Vendor') : '',
-                    buyAmount: isOutside ? (d.buyAmount || '') : '',
+                    buyAmount: isOutside ? (d.buyAmount !== undefined && d.buyAmount !== '' ? d.buyAmount : '') : '',
                     stayType: d.stayType || 'Same Day Return'
                 };
             });
@@ -1449,12 +1591,12 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     enforceBookingTotal: agreedBookingTotal > 0
                 });
             }
-            alert('Drivers, Vehicles & Duty Schedule saved and synced to Live DRS!');
+            window.alert('Drivers, Vehicles & Duty Schedule saved and synced to Live DRS!');
             onSaved && onSaved();
             onClose();
         } catch (err) {
             console.error('Error saving driver assignments:', err);
-            alert(err.response?.data?.message || 'Failed to save driver assignments');
+            window.alert(err.response?.data?.message || 'Failed to save driver assignments');
         } finally {
             setSavingAssignment(false);
         }
@@ -1462,1055 +1604,1128 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
 
     if (!isOpen || !booking) return null;
 
-    const bkgCode = booking.bookingCode || booking.bookingId || booking.rawBookingId;
-    const clientName = booking.clientName || booking.guestName || 'Valued Guest';
-    const effectiveBulkSourceIdx = (lastEditedRowIdx !== null && assignItinerary[lastEditedRowIdx])
-        ? lastEditedRowIdx
-        : Math.max(0, assignItinerary.findIndex(d => d.driverName || d.vehicleNumber));
-    const effectiveBulkSourceDay = assignItinerary[effectiveBulkSourceIdx];
+    const bkgCode = activeBooking?.bookingCode || activeBooking?.bookingId || activeBooking?.rawBookingId || 'Booking';
+    const clientName = activeBooking?.clientName || activeBooking?.guestName || 'Valued Guest';
+    const assignedCount = assignItinerary.filter(r => Boolean(r.vehicleNumber || r.isOutsideCar)).length;
+    const isSyncedLive = Array.isArray(activeBooking?.drsDuties) && activeBooking.drsDuties.length > 0;
+    const normSearch = normalizePlate(searchQuery);
+    const searchLower = searchQuery.trim().toLowerCase();
+
+    const activePool = fleetTab === 1 ? companyFleetPool : outsideFleetPool;
+    const filteredVehicles = activePool.filter(item => {
+        if (fleetTab === 2 && selectedVendorFilter && item.vendorName !== selectedVendorFilter) return false;
+        if (!searchLower) return true;
+        const hay = `${item.plate} ${item.displayPlate || ''} ${item.model} ${item.defaultDriverName} ${item.defaultDriverPhone || ''} ${item.vendorName}`.toLowerCase();
+        return hay.includes(searchLower) || (normSearch && normalizePlate(hay).includes(normSearch));
+    });
+
+    const availableForAllCount = activePool.filter(item => {
+        if (additionDraft) return checkDateAddAvailability(item, additionDraft.date).free;
+        if (selectedIndices.length === 0) return false;
+        return selectedIndices.every(idx => checkRowAvailability(item, idx).free);
+    }).length;
+
+    const effDriverListForModal = (() => {
+        if (!modalDialog || modalDialog.type !== 'change-driver') return [];
+        const r = assignItinerary[modalDialog.idx];
+        const base = driversList || [];
+        return base.map(d => ({
+            ...d,
+            _free: isDriverFreeForSlot(d, modalDialog.idx) || (r?.driverId && String(d._id) === String(r.driverId))
+        }));
+    })();
+
+    const reviewEvalList = reviewVehicle && !additionDraft
+        ? selectedIndices.map(idx => ({ idx, label: formatShortDayLabel(assignItinerary[idx]?.date), ...checkRowAvailability(reviewVehicle, idx, reviewCustomDriverName || null, reviewDriverId || null) }))
+        : [];
+    const reviewAvailList = reviewEvalList.filter(e => e.free);
+    const reviewBusyList = reviewEvalList.filter(e => !e.free);
+
+    const editMarginGap = editingRowIdx !== null && assignItinerary[editingRowIdx]?.isOutsideCar
+        ? Math.round(((Number(editForm.amt) || 0) - (Number(editForm.buy) || 0)) * 100) / 100
+        : null;
 
     return (
-        <div style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(2, 6, 23, 0.85)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            zIndex: 999999,
-            padding: '16px'
-        }}>
-            <motion.div
-                initial={{ y: 15, opacity: 0 }}
-                animate={{ y: 0, opacity: 1 }}
-                exit={{ y: 15, opacity: 0 }}
-                style={{
-                    width: '100%',
-                    maxWidth: '1180px',
-                    maxHeight: '90vh',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    background: '#0b1325',
-                    border: '1px solid rgba(56, 189, 248, 0.3)',
-                    borderRadius: '16px',
-                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.85)',
-                    overflow: 'hidden'
-                }}
-            >
-                {/* Header */}
-                <div style={{
-                    padding: '16px 22px',
-                    background: '#0f172a',
-                    borderBottom: '1px solid rgba(255,255,255,0.08)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: '12px'
-                }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <div style={{
-                            width: '38px',
-                            height: '38px',
-                            borderRadius: '10px',
-                            background: 'rgba(56, 189, 248, 0.15)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            color: '#38bdf8'
-                        }}>
-                            <Car size={20} />
-                        </div>
-                        <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                                <h2 style={{ color: 'white', margin: 0, fontSize: '17px', fontWeight: '800' }}>
-                                    Assign Drivers & Vehicles
-                                </h2>
-                                {Array.isArray(booking.drsDuties) && booking.drsDuties.length > 0 ? (
-                                    <span style={{
-                                        background: 'rgba(16, 185, 129, 0.18)',
-                                        color: '#34d399',
-                                        border: '1px solid rgba(16, 185, 129, 0.4)',
-                                        padding: '2px 9px',
-                                        borderRadius: '12px',
-                                        fontSize: '10px',
-                                        fontWeight: '800'
-                                    }}>
-                                        ● Live in DRS
-                                    </span>
-                                ) : (
-                                    <span style={{
-                                        background: 'rgba(245, 158, 11, 0.15)',
-                                        color: '#fbbf24',
-                                        border: '1px solid rgba(245, 158, 11, 0.35)',
-                                        padding: '2px 9px',
-                                        borderRadius: '12px',
-                                        fontSize: '10px',
-                                        fontWeight: '800'
-                                    }}>
-                                        Pending DRS Push
-                                    </span>
-                                )}
-                            </div>
-                            <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.65)', marginTop: '2px' }}>
-                                Booking: <strong style={{ color: '#38bdf8' }}>{bkgCode}</strong> • Guest: <strong style={{ color: 'white' }}>{clientName}</strong> • Dates: <strong style={{ color: '#fbbf24' }}>{formatTripDate(booking.travelStartDate || assignItinerary[0]?.date)} to {formatTripDate(booking.travelEndDate || assignItinerary[assignItinerary.length - 1]?.date)} ({Array.from(new Set(assignItinerary.map(d => d.date ? String(d.date).slice(0, 10) : '').filter(Boolean))).length || 1} Days)</strong> • Cab: <strong style={{ color: 'white' }}>{booking.vehicleType || 'Car'}</strong>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        {assignItinerary.length > 1 && (
-                            <button
-                                type="button"
-                                onClick={() => handleCopyDayToAll(0, 'all')}
-                                style={{
-                                    padding: '8px 14px',
-                                    background: 'linear-gradient(135deg, #f59e0b, #d97706)',
-                                    color: '#090d16',
-                                    border: 'none',
-                                    borderRadius: '8px',
-                                    fontWeight: '900',
-                                    fontSize: '12px',
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '6px',
-                                    boxShadow: '0 4px 12px rgba(245, 158, 11, 0.3)'
-                                }}
-                                title="Fill Day 1 and click here to copy same Driver & Vehicle across all days (Tours & Rates stay individual)"
-                            >
-                                📋 Copy Driver & Cab to All {assignItinerary.length} {assignItinerary.length === (new Set(assignItinerary.map(d => d.date)).size) ? 'Days' : 'Duties'}
-                            </button>
-                        )}
-                        <button
-                            onClick={onClose}
-                            style={{
-                                background: 'rgba(255,255,255,0.06)',
-                                border: '1px solid rgba(255,255,255,0.12)',
-                                borderRadius: '8px',
-                                color: 'rgba(255,255,255,0.75)',
-                                cursor: 'pointer',
-                                padding: '6px'
-                            }}
-                        >
-                            <X size={18} />
-                        </button>
-                    </div>
+        <div className="lk-assign-root" role="dialog" aria-modal="true" aria-label="Assign drivers and vehicles">
+            <header className="lk-hdr">
+                <div className="lk-brand">
+                    <img src="/logos.png" alt="LogKaro" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                    <b>Log<em>Karo</em></b>
                 </div>
+                <div className="lk-crumb">Confirmed bookings / <b>#{bkgCode}</b></div>
+                <span className={`lk-pill ${isSyncedLive ? '' : 'orange'}`}>
+                    {isSyncedLive ? '● Live in DRS' : 'Pending DRS'}
+                </span>
+                <button
+                    type="button"
+                    className="lk-push"
+                    onClick={() => {
+                        if (window.confirm('Discard unsaved edits and reload saved assignments from server?')) {
+                            loadFleetAndInit();
+                            showToast('Reloaded saved booking data');
+                        }
+                    }}
+                    title="Discard unsaved changes"
+                >
+                    Reset changes
+                </button>
+                <button type="button" onClick={() => setModalDialog({ type: 'drs-preview' })}>Live DRS ↗</button>
+                <button type="button" className="lk-plain" onClick={onClose} aria-label="Close modal" style={{ fontSize: '18px', padding: '4px 10px' }}>✕</button>
+            </header>
 
-                {/* Body */}
-                <div style={{ padding: '16px 22px', overflowY: 'auto', flex: 1 }}>
-                    {copySuccessMsg && (
-                        <div style={{
-                            background: 'rgba(16, 185, 129, 0.16)',
-                            border: '1px solid rgba(52, 211, 153, 0.45)',
-                            borderRadius: '8px',
-                            padding: '8px 14px',
-                            marginBottom: '12px',
-                            color: '#6ee7b7',
-                            fontSize: '12px',
-                            fontWeight: '700',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px'
-                        }}>
-                            <CheckCircle size={15} color="#34d399" />
-                            <span>{copySuccessMsg}</span>
+            <div className={`lk-app ${panelOpen ? '' : 'closed'}`}>
+                <main className="lk-main">
+                    <div className="lk-page">
+                        <div className="lk-flex lk-spread lk-wrap">
+                            <h1>Assign drivers &amp; vehicles</h1>
+                            <button type="button" onClick={() => { setAdditionDraft(null); setPanelMode('list'); setPanelOpen(true); }}>
+                                Fleet panel ☷
+                            </button>
                         </div>
-                    )}
 
-                    {conflictWarning && (
-                        <div style={{
-                            background: 'rgba(234, 179, 8, 0.15)',
-                            border: '1.5px solid #eab308',
-                            borderRadius: '8px',
-                            padding: '10px 14px',
-                            marginBottom: '14px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: '12px',
-                            boxShadow: '0 4px 16px rgba(234, 179, 8, 0.2)'
-                        }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                <span style={{ fontSize: '20px' }}>⚠️</span>
+                        <section className="lk-hero">
+                            <div>
+                                <span className="lk-avatar">{getInitials(clientName)}</span>
                                 <div>
-                                    <div style={{ color: '#facc15', fontWeight: '900', fontSize: '13px' }}>
-                                        Vehicle assigned already, please check master calendar
-                                    </div>
-                                    <div style={{ color: 'rgba(255,255,255,0.9)', fontSize: '11.5px', marginTop: '2px' }}>
-                                        {conflictWarning.message}
-                                    </div>
+                                    <small>Booking #{bkgCode}</small>
+                                    <b>{clientName}</b>
                                 </div>
                             </div>
-                            <button
-                                type="button"
-                                onClick={() => setConflictWarning(null)}
-                                style={{
-                                    background: 'rgba(255,255,255,0.12)',
-                                    border: 'none',
-                                    color: '#facc15',
-                                    borderRadius: '5px',
-                                    padding: '4px 10px',
-                                    cursor: 'pointer',
-                                    fontSize: '11px',
-                                    fontWeight: '800'
-                                }}
-                            >
-                                Dismiss ✕
-                            </button>
-                        </div>
-                    )}
+                            <div>
+                                <small>Travel dates</small>
+                                <b>{formatTripRange(activeBooking?.travelStartDate || assignItinerary[0]?.date, activeBooking?.travelEndDate || assignItinerary[assignItinerary.length - 1]?.date)}</b>
+                            </div>
+                            <div>
+                                <small>Requested vehicle</small>
+                                <b>{activeBooking?.vehicleType || 'Innova Crysta'}{Number(activeBooking?.numberOfCars) > 1 ? ` · ${activeBooking.numberOfCars} cars` : ''}</b>
+                            </div>
+                            <div className="lk-push">
+                                <small>Package total</small>
+                                <b className="lk-gold">{formatMoney(agreedBookingTotal > 0 ? agreedBookingTotal : assignedRowsTotal)}</b>
+                            </div>
+                        </section>
 
-                    {/* Bulk Selection & Quick Helper Bar */}
-                    {assignItinerary.length > 0 && (
-                        <div style={{
-                            background: selectedIndices.length > 0 ? 'rgba(245, 158, 11, 0.12)' : 'rgba(255,255,255,0.03)',
-                            border: selectedIndices.length > 0 ? '1px solid rgba(245, 158, 11, 0.45)' : '1px solid rgba(255,255,255,0.08)',
-                            borderRadius: '10px',
-                            padding: '8px 12px',
-                            marginBottom: '12px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            flexWrap: 'wrap',
-                            gap: '8px'
-                        }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '11.5px', fontWeight: '800', color: 'white' }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={assignItinerary.length > 0 && selectedIndices.length === assignItinerary.length}
-                                        onChange={toggleSelectAll}
-                                        style={{ width: '15px', height: '15px', accentColor: '#f59e0b', cursor: 'pointer' }}
-                                    />
-                                    Select All ({assignItinerary.length})
-                                </label>
-                                {missingAmountRows.length > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setSelectedIndices(missingAmountRows.map(r => r.idx))}
-                                        style={{
-                                            padding: '4px 9px',
-                                            background: 'rgba(239, 68, 68, 0.14)',
-                                            border: '1px solid rgba(239, 68, 68, 0.4)',
-                                            color: '#fca5a5',
-                                            borderRadius: '6px',
-                                            fontSize: '11px',
-                                            fontWeight: '800',
-                                            cursor: 'pointer'
-                                        }}
-                                        title="Select all rows where Amount is empty"
-                                    >
-                                        Select Empty Amount Rows ({missingAmountRows.length})
-                                    </button>
+                        {conflictWarning && (
+                            <div className="lk-conflict-bar">
+                                <span>⚠️ <strong>Master Calendar Conflict:</strong> {conflictWarning.message}</span>
+                                <button type="button" className="lk-plain" onClick={() => setConflictWarning(null)}>Dismiss ✕</button>
+                            </div>
+                        )}
+
+                        <div className="lk-flex lk-spread lk-wrap lk-toolbar">
+                            <div>
+                                <h3>
+                                    Daily duties　<span className="lk-green">{assignedCount}/{assignItinerary.length} assigned</span>
+                                </h3>
+                                <div className="lk-strip">
+                                    {assignItinerary.map((r, i) => (
+                                        <span key={i} className={(r.vehicleNumber || r.isOutsideCar) ? 'done' : ''} />
+                                    ))}
+                                </div>
+                            </div>
+                            <div className="lk-tools">
+                                <button type="button" onClick={handleSelectPending}>Select pending</button>
+                                {assignItinerary.length > 1 && selectedIndices.length === 0 && assignedCount > 0 && (
+                                    <button type="button" onClick={handleCopyFirstCabToSelectedOrAll}>Copy cab → All</button>
                                 )}
                                 {selectedIndices.length > 0 && (
                                     <>
-                                        <span style={{
-                                            background: 'rgba(245, 158, 11, 0.25)',
-                                            color: '#fbbf24',
-                                            padding: '2px 8px',
-                                            borderRadius: '6px',
-                                            fontSize: '11px',
-                                            fontWeight: '900'
-                                        }}>
-                                            {selectedIndices.length} Selected
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={() => setSelectedIndices([])}
-                                            style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.55)', fontSize: '11px', fontWeight: '700', cursor: 'pointer', textDecoration: 'underline' }}
-                                        >
-                                            Clear Sel
+                                        <button type="button" onClick={handleClearSelected}>Clear assignment</button>
+                                        {assignItinerary.length > 1 && assignedCount > 0 && (
+                                            <button type="button" onClick={handleCopyFirstCabToSelectedOrAll}>Copy cab → Sel</button>
+                                        )}
+                                        <div className="lk-bulk-amt">
+                                            <input
+                                                type="number"
+                                                min="1"
+                                                placeholder="₹ Rate"
+                                                value={bulkAmtInput}
+                                                onChange={(e) => setBulkAmtInput(e.target.value)}
+                                                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleApplyBulkAmount(); } }}
+                                            />
+                                            <button type="button" onClick={handleApplyBulkAmount}>Apply</button>
+                                        </div>
+                                        <button type="button" className="lk-primary" onClick={() => { setAdditionDraft(null); setPanelMode('list'); setPanelOpen(true); }}>
+                                            Assign selected ({selectedIndices.length})
                                         </button>
                                     </>
                                 )}
                             </div>
-
-                            {selectedIndices.length > 0 ? (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
-                                    <button
-                                        type="button"
-                                        onClick={handleClearSelectedDriversAndCars}
-                                        style={{
-                                            padding: '5px 10px',
-                                            background: 'rgba(239, 68, 68, 0.18)',
-                                            border: '1px solid rgba(239, 68, 68, 0.45)',
-                                            color: '#fca5a5',
-                                            borderRadius: '7px',
-                                            fontSize: '11px',
-                                            fontWeight: '900',
-                                            cursor: 'pointer'
-                                        }}
-                                        title="Remove Driver & Vehicle from all selected rows (e.g. driver on leave)"
-                                    >
-                                        🚫 Remove Driver & Cab ({selectedIndices.length})
-                                    </button>
-
-                                    {effectiveBulkSourceDay && (
-                                        <>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleCopyRowToSelected(effectiveBulkSourceIdx, 'cab_only')}
-                                                style={{
-                                                    padding: '5px 10px',
-                                                    background: 'rgba(56, 189, 248, 0.18)',
-                                                    border: '1px solid rgba(56, 189, 248, 0.45)',
-                                                    color: '#7dd3fc',
-                                                    borderRadius: '7px',
-                                                    fontSize: '11px',
-                                                    fontWeight: '900',
-                                                    cursor: 'pointer'
-                                                }}
-                                                title={`Copy Day ${effectiveBulkSourceDay.dayNo || effectiveBulkSourceIdx + 1} Driver & Vehicle to selected rows`}
-                                            >
-                                                📋 Copy Day {effectiveBulkSourceDay.dayNo || effectiveBulkSourceIdx + 1} Driver & Cab → Sel
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleCopyRowToSelected(effectiveBulkSourceIdx, 'full')}
-                                                style={{
-                                                    padding: '5px 10px',
-                                                    background: 'rgba(245, 158, 11, 0.22)',
-                                                    border: '1px solid rgba(245, 158, 11, 0.5)',
-                                                    color: '#fbbf24',
-                                                    borderRadius: '7px',
-                                                    fontSize: '11px',
-                                                    fontWeight: '900',
-                                                    cursor: 'pointer'
-                                                }}
-                                                title={`Copy Day ${effectiveBulkSourceDay.dayNo || effectiveBulkSourceIdx + 1} Driver, Vehicle, Tour, Time & Amount to selected rows`}
-                                            >
-                                                ⚡ Copy Full Row → Sel
-                                            </button>
-                                        </>
-                                    )}
-
-                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: 'rgba(0,0,0,0.35)', padding: '2px 5px', borderRadius: '7px', border: '1px solid rgba(74, 222, 128, 0.3)' }}>
-                                        <input
-                                            type="number"
-                                            min="1"
-                                            placeholder="₹ Amt"
-                                            value={bulkAmountInput}
-                                            onChange={e => setBulkAmountInput(e.target.value)}
-                                            style={{ width: '74px', background: 'transparent', border: 'none', color: '#4ade80', fontSize: '11px', fontWeight: '800', outline: 'none' }}
-                                        />
-                                        <button
-                                            type="button"
-                                            onClick={() => handleApplyBulkAmountToSelected(bulkAmountInput)}
-                                            style={{
-                                                padding: '3px 7px',
-                                                background: 'rgba(74, 222, 128, 0.2)',
-                                                border: '1px solid rgba(74, 222, 128, 0.45)',
-                                                color: '#4ade80',
-                                                borderRadius: '5px',
-                                                fontSize: '10.5px',
-                                                fontWeight: '900',
-                                                cursor: 'pointer'
-                                            }}
-                                        >
-                                            Apply ₹
-                                        </button>
-                                    </div>
-                                </div>
-                            ) : (
-                                <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)', fontWeight: '600' }}>
-                                    Tip: Check rows to bulk-remove Driver/Cab (e.g. leave dates), copy an edited row to selected days, or fill Amount quickly.
-                                </span>
-                            )}
                         </div>
-                    )}
 
-                    {/* Column Headers */}
-                    <div style={{
-                        display: 'grid',
-                        gridTemplateColumns: '132px 1.15fr 1.15fr 145px 1.15fr 112px 175px',
-                        gap: '10px',
-                        padding: '0 12px 8px 12px',
-                        fontSize: '11px',
-                        fontWeight: '800',
-                        color: '#94a3b8',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.4px'
-                    }}>
-                        <div>Select / Date</div>
-                        <div style={{ color: '#34d399' }}>1. Assign Driver</div>
-                        <div style={{ color: '#38bdf8' }}>2. Assign Vehicle</div>
-                        <div style={{ color: '#fbbf24' }}>3. Time & Stay</div>
-                        <div style={{ color: '#c084fc' }}>4. Guest Tour / Duty Details</div>
-                        <div style={{ color: '#4ade80' }}>5. Amount (₹) *</div>
-                        <div style={{ textAlign: 'right' }}>Action</div>
-                    </div>
+                        <div className="lk-sheet">
+                            <div className="lk-grid lk-head">
+                                <input
+                                    type="checkbox"
+                                    aria-label="Select all"
+                                    checked={assignItinerary.length > 0 && selectedIndices.length === assignItinerary.length}
+                                    onChange={(e) => toggleSelectAll(e.target.checked)}
+                                />
+                                <div>Date</div>
+                                <div>Time &amp; Guest Tour / Duty Details</div>
+                                <div>Vehicle &amp; driver</div>
+                                <div className="lk-rates">
+                                    <span>Customer</span>
+                                    <span>Buy rate</span>
+                                </div>
+                                <div />
+                            </div>
 
-                    {/* Day Rows */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {assignItinerary.map((day, idx) => {
-                            const allDrivers = driversList || [];
-                            const allVehicles = (vehiclesList || []).filter(v => !v.isOutsideCar);
-                            const matchedFleetDriver = allDrivers.find(d => String(d._id) === String(day.driverId));
-                            const isCustomDriver = day.driverId === 'custom' || (!matchedFleetDriver && Boolean(day.driverName));
-                            const isExplicitOutside = Boolean(day.isOutsideCar) || day.vehicleId === 'custom' || (day.buyAmount !== undefined && day.buyAmount !== '' && Number(day.buyAmount) > 0);
-                            const matchedFleetVehicle = isExplicitOutside ? null : matchFleetVehicle(day.vehicleId, day.vehicleNumber, allVehicles);
-                            const isCustomVehicle = isExplicitOutside || (!matchedFleetVehicle && (Boolean(day.vehicleNumber) || Boolean(day.ownerName)));
+                            {isLoadingData && assignItinerary.length === 0 ? (
+                                <div style={{ padding: '28px', textAlign: 'center', color: 'var(--sub)' }}>Loading itinerary &amp; live fleet availability...</div>
+                            ) : assignItinerary.map((r, i) => {
+                                const isSel = selectedIndices.includes(i);
+                                const isOutside = Boolean(r.isOutsideCar);
+                                const hasVehicle = Boolean(r.vehicleNumber || isOutside);
+                                const totalForDay = getTotalCarsOnDate(i);
+                                const cabNo = getCabNoForRow(i);
+                                const clockVal = parseTimeTo24(r.time);
+                                const displayVendor = r.ownerName && !/^outside\s*vendor$/i.test(r.ownerName) ? r.ownerName : (isOutside ? 'Outside vendor' : '');
+                                const matchedDrsObj = r.drsDutyObj || companyDrsDuties.find(dr => {
+                                    const bRef = String(dr.bookingRef?._id || dr.bookingRef || '');
+                                    const sameBkg = (activeBooking?._id && bRef === String(activeBooking._id)) || (bkgCode && dr.bookingId === bkgCode);
+                                    if (!sameBkg) return false;
+                                    return toAssignDateStr(dr.date) === toAssignDateStr(r.date) && Number(dr.carIndex || 1) === cabNo;
+                                });
+                                const slipStatus = matchedDrsObj?.dutySlip?.status;
+                                const showSlipBtn = Boolean(matchedDrsObj && (slipStatus === 'Opened' || slipStatus === 'Closed'));
+                                const displayKm = matchedDrsObj?.dutySlip?.totalWithExtraKm ?? matchedDrsObj?.dutySlip?.totalKm ?? 0;
 
-                            const dStr = day.date ? String(day.date).slice(0, 10) : '';
-                            const sameDateItems = assignItinerary.filter(d => (d.date ? String(d.date).slice(0, 10) : '') === dStr);
-                            const carIndex = sameDateItems.indexOf(day) + 1;
-                            const totalCarsForDate = sameDateItems.length;
-
-                            const distinctDates = [];
-                            assignItinerary.forEach(d => {
-                                const ds = d.date ? String(d.date).slice(0, 10) : '';
-                                if (ds && !distinctDates.includes(ds)) distinctDates.push(ds);
-                            });
-                            const dayNumber = dStr && distinctDates.includes(dStr) ? (distinctDates.indexOf(dStr) + 1) : (day.dayNo || idx + 1);
-                            const isRowSelected = selectedIndices.includes(idx);
-                            const isMissingAmt = !(Number(day.amount) > 0);
-                            const hasAssignedDriverOrCar = Boolean(day.driverName || day.vehicleNumber || day.isOutsideCar || day.driverId === 'custom');
-                            const otherSelectedCount = selectedIndices.filter(i => i !== idx).length;
-
-                            return (
-                                <div
-                                    key={idx}
-                                    style={{
-                                        background: isRowSelected ? 'rgba(245, 158, 11, 0.08)' : 'rgba(15, 23, 42, 0.75)',
-                                        border: isRowSelected
-                                            ? '1.5px solid rgba(245, 158, 11, 0.6)'
-                                            : ((day.driverName && day.vehicleNumber) ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(255,255,255,0.1)'),
-                                        borderRadius: '10px',
-                                        padding: '10px 12px',
-                                        display: 'grid',
-                                        gridTemplateColumns: '132px 1.15fr 1.15fr 145px 1.15fr 112px 175px',
-                                        gap: '10px',
-                                        alignItems: 'start'
-                                    }}
-                                >
-                                    {/* Select + Day & Date */}
-                                    <div>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                                return (
+                                    <div key={i} className={`lk-grid ${isSel ? 'selected' : ''}`}>
+                                        <input
+                                            type="checkbox"
+                                            aria-label={`Select duty ${i + 1}`}
+                                            checked={isSel}
+                                            onChange={() => toggleRowSelect(i)}
+                                        />
+                                        <div>
+                                            <b>{formatShortDayLabel(r.date)}</b>
+                                            <small className={totalForDay > 1 || r.isAdditionalCar ? 'lk-blue' : ''}>
+                                                {totalForDay > 1 ? `Cab ${cabNo}` : `Day ${r.dayNo}`}
+                                            </small>
+                                        </div>
+                                        <div className="lk-tour-col">
+                                            <div className="lk-time-row">
+                                                {r.isApg || /^apg$/i.test(String(r.time || '')) ? (
+                                                    <button
+                                                        type="button"
+                                                        className="lk-mini-pill on"
+                                                        onClick={() => setAssignItinerary(prev => prev.map((row, idx) => (idx === i ? { ...row, isApg: false, time: '09:00 AM' } : row)))}
+                                                        title="Click to switch from APG to fixed clock time"
+                                                    >
+                                                        APG ✕
+                                                    </button>
+                                                ) : clockVal ? (
+                                                    <>
+                                                        <input
+                                                            type="time"
+                                                            className="lk-clock"
+                                                            aria-label={`Pickup ${formatShortDayLabel(r.date)}`}
+                                                            value={clockVal}
+                                                            onChange={(e) => handleRowTimeChange(i, e.target.value)}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            className="lk-mini-pill"
+                                                            onClick={() => setAssignItinerary(prev => prev.map((row, idx) => (idx === i ? { ...row, isApg: true, time: 'APG' } : row)))}
+                                                            title="Switch to As Per Guest (APG)"
+                                                        >
+                                                            APG
+                                                        </button>
+                                                    </>
+                                                ) : (
+                                                    <button type="button" className="lk-plain" style={{ padding: '3px 0', fontWeight: 700 }} onClick={() => openEditDutyPanel(i)}>
+                                                        {r.time || '09:00 AM'} ✎
+                                                    </button>
+                                                )}
+                                                <select
+                                                    className="lk-stay-select"
+                                                    aria-label={`Stay type ${formatShortDayLabel(r.date)}`}
+                                                    value={r.stayType || 'Same Day Return'}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        setAssignItinerary(prev => prev.map((row, idx) => (idx === i ? { ...row, stayType: val } : row)));
+                                                    }}
+                                                >
+                                                    <option value="Local">Local</option>
+                                                    <option value="Same Day Return">Return</option>
+                                                    <option value="Night Hold">Hold</option>
+                                                </select>
+                                            </div>
                                             <input
-                                                type="checkbox"
-                                                checked={isRowSelected}
-                                                onChange={() => toggleRowSelect(idx)}
-                                                title="Select row for bulk clear or copy"
-                                                style={{ width: '15px', height: '15px', accentColor: '#f59e0b', cursor: 'pointer', margin: 0 }}
+                                                type="text"
+                                                className="lk-duty-inline"
+                                                aria-label={`Guest Tour / Duty Details ${formatShortDayLabel(r.date)}`}
+                                                placeholder="Guest Tour / Duty Details..."
+                                                value={r.duty || ''}
+                                                onChange={(e) => {
+                                                    const val = e.target.value;
+                                                    setAssignItinerary(prev => prev.map((row, idx) => (idx === i ? { ...row, duty: val } : row)));
+                                                }}
                                             />
-                                            <span style={{
-                                                background: isRowSelected ? '#f59e0b' : '#1e3a8a',
-                                                color: isRowSelected ? '#090d16' : '#93c5fd',
-                                                padding: '2px 7px',
-                                                borderRadius: '5px',
-                                                fontSize: '10.5px',
-                                                fontWeight: '800'
-                                            }}>
-                                                Day {dayNumber}
-                                            </span>
-                                            {totalCarsForDate > 1 && (
-                                                <span style={{
-                                                    background: carIndex === 1 ? 'rgba(56, 189, 248, 0.2)' : 'rgba(168, 85, 247, 0.2)',
-                                                    color: carIndex === 1 ? '#38bdf8' : '#c084fc',
-                                                    border: carIndex === 1 ? '1px solid rgba(56, 189, 248, 0.4)' : '1px solid rgba(168, 85, 247, 0.4)',
-                                                    padding: '2px 6px',
-                                                    borderRadius: '5px',
-                                                    fontSize: '10px',
-                                                    fontWeight: '800'
-                                                }}>
-                                                    🚗 Car {carIndex}
-                                                </span>
+                                        </div>
+                                        <div className="lk-slot">
+                                            {hasVehicle ? (
+                                                <>
+                                                    <button type="button" className="lk-regbtn" onClick={() => openRowAssign(i)}>
+                                                        <span className={`lk-pill ${isOutside ? 'orange' : ''}`}>{isOutside ? 'Outside' : 'Own'}</span>
+                                                        {r.vehicleNumber || 'Car TBA'}
+                                                    </button>
+                                                    <button type="button" className="lk-driverbtn" onClick={() => openChangeDriverModal(i)}>
+                                                        {r.driverName ? `${r.driverName}　✎` : '＋ Driver　✎'}
+                                                    </button>
+                                                    {isOutside && displayVendor && <small>{displayVendor}</small>}
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <button type="button" className="lk-add" onClick={() => openRowAssign(i)}>＋ Assign</button>
+                                                    {r.driverName && (
+                                                        <button type="button" className="lk-driverbtn" style={{ marginTop: '4px' }} onClick={() => openChangeDriverModal(i)}>
+                                                            {r.driverName}　✎
+                                                        </button>
+                                                    )}
+                                                </>
                                             )}
                                         </div>
-                                        <div style={{ color: 'white', fontSize: '12px', fontWeight: '700', paddingLeft: '20px' }}>
-                                            {day.date ? new Date(day.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Pending'}
+                                        <div className="lk-rates">
+                                            <button
+                                                type="button"
+                                                className={`lk-rateEdit ${!(Number(r.amount) > 0) ? 'lk-red' : ''}`}
+                                                onClick={() => openEditDutyPanel(i, false)}
+                                                title="Edit customer rate"
+                                            >
+                                                <b>{Number(r.amount) > 0 ? formatMoney(r.amount) : 'Set ₹'}</b>
+                                            </button>
+                                            {isOutside ? (
+                                                <button
+                                                    type="button"
+                                                    className={`lk-rateEdit ${Number(r.amount) > 0 && Number(r.buyAmount) > Number(r.amount) ? 'lk-red' : 'lk-gold'}`}
+                                                    aria-label={`Edit buy rate for ${formatShortDayLabel(r.date)}`}
+                                                    onClick={() => openEditDutyPanel(i, true)}
+                                                >
+                                                    {Number(r.buyAmount) > 0 ? formatMoney(r.buyAmount, true) : 'Set rate'} <span>✎</span>
+                                                </button>
+                                            ) : (
+                                                <span className="lk-sub">—</span>
+                                            )}
+                                        </div>
+                                        <div className="lk-dots-wrap">
+                                            {showSlipBtn && (
+                                                <button
+                                                    type="button"
+                                                    className="lk-slip-pill"
+                                                    onClick={() => setViewingDutySlip(matchedDrsObj)}
+                                                    title={slipStatus === 'Closed' ? `View Duty Slip (${displayKm} KM)` : 'View Live Opened Duty Slip'}
+                                                >
+                                                    <Eye size={12} />
+                                                    <span>{slipStatus === 'Closed' ? `${displayKm}km` : 'Live'}</span>
+                                                </button>
+                                            )}
+                                            <button type="button" className="lk-dots" onClick={() => openEditDutyPanel(i)} title="Edit duty & add cab">
+                                                •••
+                                            </button>
                                         </div>
                                     </div>
+                                );
+                            })}
+                        </div>
 
-                                    {/* 1. Assign Driver */}
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <DriverSelectDropdown
-                                            day={day}
-                                            idx={idx}
-                                            driversList={allDrivers}
-                                            onSelectDriver={(drv) => {
-                                                handleUpdateDayDriver(idx, drv._id);
-                                            }}
-                                            onSelectCustom={() => {
-                                                handleUpdateDayDriver(idx, '__custom__');
-                                            }}
-                                            onClearDriver={() => handleClearDayDriver(idx)}
-                                        />
+                        <div className="lk-flex lk-spread lk-wrap">
+                            <span className="lk-sub">Select dates to assign together · Tap a driver, buy rate, or ••• to edit</span>
+                            <button type="button" className="lk-plain lk-blue" onClick={() => setModalDialog({ type: 'history' })}>
+                                Change history ↗
+                            </button>
+                        </div>
+                    </div>
 
-                                        {isCustomDriver && (
-                                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px' }}>
-                                                <input
-                                                    type="text"
-                                                    placeholder="Driver Name"
-                                                    value={day.driverName || ''}
-                                                    onChange={(e) => handleUpdateDayField(idx, 'driverName', e.target.value)}
-                                                    style={{ ...inputStyle, height: '32px', fontSize: '11.5px', padding: '4px 8px' }}
-                                                />
-                                                <input
-                                                    type="text"
-                                                    placeholder="Mobile No."
-                                                    value={day.driverPhone || ''}
-                                                    onChange={(e) => handleUpdateDayField(idx, 'driverPhone', e.target.value)}
-                                                    style={{ ...inputStyle, height: '32px', fontSize: '11.5px', padding: '4px 8px' }}
-                                                />
-                                            </div>
-                                        )}
-                                    </div>
+                    <footer className="lk-foot">
+                        <div>
+                            <small>Package allocated</small>
+                            <b>{formatMoney(assignedRowsTotal)}</b>
+                        </div>
+                        {agreedBookingTotal > 0 && (
+                            <div>
+                                <small>Difference</small>
+                                <b className={packageDifference === 0 ? 'lk-green' : 'lk-red'}>
+                                    {formatMoney(packageDifference)}
+                                </b>
+                            </div>
+                        )}
+                        {totalBuyAmount > 0 && (
+                            <div>
+                                <small>Vendor buy total</small>
+                                <b className="lk-gold">{formatMoney(totalBuyAmount)}</b>
+                            </div>
+                        )}
+                        {missingAmountRows.length > 0 && (
+                            <span className="lk-warn-badge">
+                                <AlertTriangle size={13} />
+                                {missingAmountRows.length} missing rate
+                            </span>
+                        )}
+                        <div className="lk-push lk-flex" style={{ gap: '8px' }}>
+                            <button type="button" onClick={onClose}>Cancel</button>
+                            <button
+                                type="button"
+                                className="lk-primary"
+                                disabled={savingAssignment || missingAmountRows.length > 0 || isTotalMismatch}
+                                onClick={handleSaveDriverAssignments}
+                            >
+                                {savingAssignment ? 'Saving...' : 'Save & Sync to DRS'}
+                            </button>
+                        </div>
+                    </footer>
+                </main>
 
-                                    {/* 2. Assign Vehicle */}
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <VehicleSelectDropdown
-                                            day={day}
-                                            idx={idx}
-                                            vehiclesList={allVehicles}
-                                            outsideVehiclesList={outsideVehiclesList}
-                                            getVehicleConflict={getVehicleConflict}
-                                            onSelectVehicle={(veh, conflict) => {
-                                                setLastEditedRowIdx(idx);
-                                                if (conflict) {
-                                                    triggerVehicleConflictWarning(veh.carNumber, day.date, conflict);
-                                                } else {
-                                                    const conf = getVehicleConflict(veh.carNumber || veh._id, day.date);
-                                                    if (conf) triggerVehicleConflictWarning(veh.carNumber, day.date, conf);
-                                                }
-                                                if (veh._id === 'custom' || veh.isOutsideCar) {
-                                                    setAssignItinerary(prev => prev.map((d, i) => {
-                                                        if (i !== idx) return d;
-                                                        return {
-                                                            ...d,
-                                                            vehicleId: 'custom',
-                                                            vehicleNumber: veh.carNumber || veh.plateNumber || '',
-                                                            vehicleType: veh.carType || veh.model || d.vehicleType,
-                                                            isOutsideCar: true,
-                                                            ownerName: veh.ownerName || veh.vendorName || '',
-                                                            buyAmount: veh.buyAmount || veh.dailyRate || veh.payout || '',
-                                                            driverName: veh.driverName || d.driverName || '',
-                                                            driverPhone: veh.driverPhone || d.driverPhone || ''
-                                                        };
-                                                    }));
-                                                } else {
-                                                    handleUpdateDayVehicleSelect(idx, veh._id);
-                                                }
-                                            }}
-                                            onSelectCustom={() => {
-                                                setLastEditedRowIdx(idx);
-                                                setAssignItinerary(prev => prev.map((d, i) => {
-                                                    if (i !== idx) return d;
-                                                    return {
-                                                        ...d,
-                                                        vehicleId: 'custom',
-                                                        vehicleNumber: '',
-                                                        vehicleType: d.vehicleType || 'Cab',
-                                                        isOutsideCar: true,
-                                                        ownerName: '',
-                                                        buyAmount: ''
-                                                    };
-                                                }));
-                                            }}
-                                            onClearVehicle={() => handleClearDayVehicle(idx)}
-                                        />
+                <aside className="lk-aside" ref={sideScrollRef}>
+                    <div className="lk-flex lk-spread">
+                        <h2>
+                            {panelMode === 'add' || panelMode === 'add-review'
+                                ? 'Add another cab'
+                                : panelMode === 'review'
+                                    ? 'Review assignment'
+                                    : panelMode === 'edit' && editingRowIdx !== null
+                                        ? `${assignItinerary[editingRowIdx]?.isAdditionalCar ? 'Extra cab' : 'Duty'} · ${formatShortDayLabel(assignItinerary[editingRowIdx]?.date)}`
+                                        : panelMode === 'quick-vendor'
+                                            ? (quickVendorForm.existingVendor ? 'Add vehicle' : 'Quick vendor')
+                                            : 'Fleet availability'}
+                        </h2>
+                        <button type="button" className="lk-plain" onClick={() => { setAdditionDraft(null); setPanelMode('list'); setPanelOpen(false); }} aria-label="Close panel">✕</button>
+                    </div>
 
-                                        {isCustomVehicle && (
-                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '2px' }}>
-                                                <input
-                                                    type="text"
-                                                    placeholder="Enter Car No. (e.g. RJ27 TA 1234)"
-                                                    value={day.vehicleNumber || ''}
-                                                    onChange={(e) => {
-                                                        setLastEditedRowIdx(idx);
-                                                        const val = e.target.value.toUpperCase();
-                                                        const matched = matchFleetVehicle(null, val, allVehicles);
-                                                        if (matched) {
-                                                            setAssignItinerary(prev => prev.map((d, i) => {
-                                                                if (i !== idx) return d;
-                                                                return {
-                                                                    ...d,
-                                                                    vehicleId: matched._id,
-                                                                    vehicleNumber: matched.carNumber,
-                                                                    vehicleType: matched.carType || matched.model || d.vehicleType,
-                                                                    isOutsideCar: false,
-                                                                    ownerName: '',
-                                                                    buyAmount: ''
-                                                                };
-                                                            }));
-                                                        } else {
-                                                            const matchOut = findMatchingOutsideVendor(val);
-                                                            setAssignItinerary(prev => prev.map((d, i) => {
-                                                                if (i !== idx) return d;
-                                                                return {
-                                                                    ...d,
-                                                                    vehicleId: 'custom',
-                                                                    vehicleNumber: val,
-                                                                    isOutsideCar: true,
-                                                                    ownerName: matchOut?.ownerName || d.ownerName,
-                                                                    driverName: matchOut?.driverName || d.driverName,
-                                                                    vehicleType: matchOut?.vehicleType || d.vehicleType
-                                                                };
-                                                            }));
-                                                        }
-                                                    }}
-                                                    style={{ ...inputStyle, height: '30px', fontSize: '11px', fontWeight: '700', padding: '3px 8px' }}
-                                                />
-                                                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '4px' }}>
-                                                    <input
-                                                        type="text"
-                                                        list="assignModalVendorList"
-                                                        placeholder="Vendor / Owner Name"
-                                                        value={day.ownerName || ''}
-                                                        onChange={(e) => handleUpdateDayField(idx, 'ownerName', e.target.value)}
-                                                        style={{ ...inputStyle, height: '28px', fontSize: '10.5px', padding: '2px 6px', color: '#c084fc' }}
-                                                        title="Outside Vendor / Market Owner"
-                                                    />
-                                                    <input
-                                                        type="number"
-                                                        placeholder="Payout (₹)"
-                                                        value={day.buyAmount || ''}
-                                                        onChange={(e) => handleUpdateDayField(idx, 'buyAmount', e.target.value)}
-                                                        style={{ ...inputStyle, height: '28px', fontSize: '10.5px', padding: '2px 6px', color: '#f87171' }}
-                                                        title="Buy Amount / Vendor Payout"
-                                                    />
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* 3. Time & Stay */}
-                                    <div>
-                                    <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                                        <input
-                                            type="text"
-                                            placeholder="09:00 AM"
-                                            disabled={Boolean(day.isApg)}
-                                            value={day.isApg ? 'APG' : (day.time || '')}
-                                            onChange={(e) => handleUpdateDayField(idx, 'time', e.target.value)}
-                                            style={{
-                                                ...inputStyle,
-                                                height: '36px',
-                                                fontSize: '12px',
-                                                fontWeight: '700',
-                                                padding: '4px 8px',
-                                                color: day.isApg ? '#fbbf24' : 'white'
-                                            }}
-                                        />
+                    {/* PANEL MODE: EDIT ROW */}
+                    {panelMode === 'edit' && editingRowIdx !== null && assignItinerary[editingRowIdx] && (
+                        <>
+                            <form className="lk-box" onSubmit={handleSaveEditDuty}>
+                                <label>
+                                    <span className="lk-flex lk-spread">
+                                        <span>Time or APG</span>
                                         <button
                                             type="button"
+                                            className={`lk-mini-pill ${editForm.isApg ? 'on' : ''}`}
                                             onClick={() => {
-                                                const nextApg = !day.isApg;
-                                                handleUpdateDayField(idx, 'isApg', nextApg);
-                                                if (nextApg) handleUpdateDayField(idx, 'time', 'APG');
-                                                else if (day.time === 'APG') handleUpdateDayField(idx, 'time', '09:00 AM');
+                                                const nextApg = !editForm.isApg;
+                                                setEditForm(f => ({
+                                                    ...f,
+                                                    isApg: nextApg,
+                                                    time: nextApg ? 'APG' : (f.time === 'APG' ? '09:00 AM' : f.time)
+                                                }));
                                             }}
-                                            style={{
-                                                height: '36px',
-                                                padding: '0 8px',
-                                                borderRadius: '7px',
-                                                fontSize: '10px',
-                                                fontWeight: '800',
-                                                cursor: 'pointer',
-                                                border: day.isApg ? '1px solid #f59e0b' : '1px solid rgba(255,255,255,0.15)',
-                                                background: day.isApg ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255,255,255,0.05)',
-                                                color: day.isApg ? '#fbbf24' : 'rgba(255,255,255,0.6)'
-                                            }}
-                                            title="As Per Guest (APG)"
                                         >
                                             APG
                                         </button>
-                                    </div>
-                                    <div style={{ display: 'flex', gap: '3px', marginTop: '6px' }}>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleUpdateDayField(idx, 'stayType', 'Local')}
-                                            title="Local City Run / Duty"
-                                            style={{
-                                                flex: 1,
-                                                padding: '3px 1px',
-                                                fontSize: '9.5px',
-                                                fontWeight: '900',
-                                                borderRadius: '5px',
-                                                border: (day.stayType === 'Local') ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
-                                                background: (day.stayType === 'Local') ? 'rgba(56, 189, 248, 0.22)' : 'rgba(255,255,255,0.03)',
-                                                color: (day.stayType === 'Local') ? '#38bdf8' : 'rgba(255,255,255,0.4)',
-                                                cursor: 'pointer',
-                                                whiteSpace: 'nowrap'
-                                            }}
-                                        >
-                                            📍 Local
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleUpdateDayField(idx, 'stayType', 'Same Day Return')}
-                                            title="Outstation Same Day Return"
-                                            style={{
-                                                flex: 1,
-                                                padding: '3px 1px',
-                                                fontSize: '9.5px',
-                                                fontWeight: '900',
-                                                borderRadius: '5px',
-                                                border: (day.stayType === 'Same Day Return') ? '1px solid #10b981' : '1px solid rgba(255,255,255,0.1)',
-                                                background: (day.stayType === 'Same Day Return') ? 'rgba(16, 185, 129, 0.22)' : 'rgba(255,255,255,0.03)',
-                                                color: (day.stayType === 'Same Day Return') ? '#4ade80' : 'rgba(255,255,255,0.4)',
-                                                cursor: 'pointer',
-                                                whiteSpace: 'nowrap'
-                                            }}
-                                        >
-                                            🔄 Return
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleUpdateDayField(idx, 'stayType', 'Night Hold')}
-                                            title="Driver stays overnight (Night Hold)"
-                                            style={{
-                                                flex: 1,
-                                                padding: '3px 1px',
-                                                fontSize: '9.5px',
-                                                fontWeight: '900',
-                                                borderRadius: '5px',
-                                                border: day.stayType === 'Night Hold' ? '1px solid #f59e0b' : '1px solid rgba(255,255,255,0.1)',
-                                                background: day.stayType === 'Night Hold' ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255,255,255,0.03)',
-                                                color: day.stayType === 'Night Hold' ? '#fbbf24' : 'rgba(255,255,255,0.4)',
-                                                cursor: 'pointer',
-                                                whiteSpace: 'nowrap'
-                                            }}
-                                        >
-                                            🌙 Hold
-                                        </button>
-                                    </div>
-                                    </div>
-
-                                    {/* 4. Guest Tour / Duty Details */}
-                                    <div>
-                                        <input
-                                            type="text"
-                                            placeholder="Guest Tour / Route / Pickup Details..."
-                                            value={day.duty || ''}
-                                            onChange={(e) => handleUpdateDayField(idx, 'duty', e.target.value)}
-                                            style={{
-                                                ...inputStyle,
-                                                height: '36px',
-                                                fontSize: '12px',
-                                                fontWeight: '600',
-                                                padding: '4px 10px'
-                                            }}
-                                        />
-                                    </div>
-
-                                    {/* 5. Amount (₹) - Required on every row */}
-                                    <div>
+                                    </span>
+                                    <input
+                                        name="time"
+                                        required
+                                        disabled={editForm.isApg}
+                                        value={editForm.isApg ? 'APG' : editForm.time}
+                                        onChange={(e) => setEditForm(f => ({ ...f, time: e.target.value, isApg: /^apg$/i.test(e.target.value.trim()) }))}
+                                        placeholder="e.g. 09:00 AM or APG"
+                                    />
+                                </label>
+                                <label>
+                                    Duty details
+                                    <input
+                                        name="duty"
+                                        required
+                                        value={editForm.duty}
+                                        onChange={(e) => setEditForm(f => ({ ...f, duty: e.target.value }))}
+                                    />
+                                </label>
+                                <label>
+                                    Pickup point / Hotel
+                                    <input
+                                        name="pickupPoint"
+                                        value={editForm.pickupPoint}
+                                        onChange={(e) => setEditForm(f => ({ ...f, pickupPoint: e.target.value }))}
+                                        placeholder="Hotel / Airport / Address"
+                                    />
+                                </label>
+                                <label>
+                                    Stay
+                                    <select
+                                        name="stayType"
+                                        value={editForm.stayType}
+                                        onChange={(e) => setEditForm(f => ({ ...f, stayType: e.target.value }))}
+                                    >
+                                        <option value="Local">Local</option>
+                                        <option value="Same Day Return">Return</option>
+                                        <option value="Night Hold">Hold (Night Hold)</option>
+                                    </select>
+                                </label>
+                                <div className={assignItinerary[editingRowIdx].isOutsideCar ? 'lk-pair' : ''}>
+                                    <label>
+                                        Customer (₹)
                                         <input
                                             type="number"
+                                            required
                                             min="1"
-                                            placeholder="₹ Required"
-                                            value={day.amount !== undefined && day.amount !== 0 ? day.amount : ''}
-                                            onChange={(e) => handleUpdateDayField(idx, 'amount', e.target.value)}
-                                            style={{
-                                                ...inputStyle,
-                                                height: '36px',
-                                                fontSize: '12.5px',
-                                                fontWeight: '800',
-                                                padding: '4px 10px',
-                                                color: isMissingAmt ? '#fca5a5' : '#4ade80',
-                                                background: isMissingAmt ? 'rgba(239, 68, 68, 0.08)' : '#070d18',
-                                                border: isMissingAmt ? '1.5px solid rgba(239, 68, 68, 0.65)' : '1px solid rgba(74, 222, 128, 0.45)'
-                                            }}
+                                            value={editForm.amt}
+                                            onChange={(e) => setEditForm(f => ({ ...f, amt: e.target.value }))}
                                         />
-                                        {isMissingAmt && (
-                                            <div style={{ fontSize: '9.5px', color: '#f87171', fontWeight: '800', marginTop: '3px', paddingLeft: '2px' }}>
-                                                Amount required
+                                    </label>
+                                    {assignItinerary[editingRowIdx].isOutsideCar && (
+                                        <label>
+                                            Buy rate (₹)
+                                            <input
+                                                ref={editBuyInputRef}
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                className="lk-buy-input"
+                                                placeholder="Optional"
+                                                value={editForm.buy}
+                                                onChange={(e) => setEditForm(f => ({ ...f, buy: e.target.value }))}
+                                            />
+                                        </label>
+                                    )}
+                                </div>
+                                {editMarginGap !== null && Number(editForm.amt) > 0 && editForm.buy !== '' && (
+                                    <div className={editMarginGap < 0 ? 'lk-red' : 'lk-green'} style={{ margin: '8px 0 14px', fontSize: '13px' }}>
+                                        {editMarginGap < 0
+                                            ? `Buy exceeds customer rate by ${formatMoney(-editMarginGap, true)}`
+                                            : `Customer less buy · ${formatMoney(editMarginGap, true)}`}
+                                    </div>
+                                )}
+                                <button type="submit" className="lk-primary lk-wide">Update duty</button>
+                            </form>
+                            <button type="button" className="lk-wide" onClick={() => beginAddExtraCab(toAssignDateStr(assignItinerary[editingRowIdx].date))}>
+                                ＋ Add cab on this date
+                            </button>
+                            {(assignItinerary[editingRowIdx].vehicleNumber || assignItinerary[editingRowIdx].driverName || assignItinerary[editingRowIdx].isOutsideCar) && (
+                                <button type="button" className="lk-wide lk-red" onClick={() => handleClearSingleRowAssignment(editingRowIdx)}>
+                                    Clear driver &amp; vehicle
+                                </button>
+                            )}
+                            {getTotalCarsOnDate(editingRowIdx) > 1 && (
+                                <button type="button" className="lk-wide lk-red" onClick={() => handleRemoveExtraRow(editingRowIdx)}>
+                                    Remove extra car
+                                </button>
+                            )}
+                            <button type="button" className="lk-wide" onClick={() => setPanelMode('list')}>Cancel</button>
+                        </>
+                    )}
+
+                    {/* PANEL MODE: REVIEW VEHICLE ASSIGNMENT */}
+                    {panelMode === 'review' && reviewVehicle && (
+                        <>
+                            <button type="button" className="lk-plain lk-blue" style={{ marginTop: '10px' }} onClick={() => setPanelMode('list')}>
+                                ‹ Choose another vehicle
+                            </button>
+                            <div className="lk-box">
+                                <h2>{reviewVehicle.displayPlate || reviewVehicle.plate}</h2>
+                                <p>{reviewVehicle.model} · {reviewVehicle.kind === 'outside' ? reviewVehicle.vendorName : 'Company'}</p>
+                                {reviewVehicle.kind === 'outside' ? (
+                                    <>
+                                        <label>
+                                            Vendor driver
+                                            <input
+                                                type="text"
+                                                value={reviewCustomDriverName}
+                                                onChange={(e) => setReviewCustomDriverName(e.target.value)}
+                                                placeholder="Driver name (optional)"
+                                            />
+                                        </label>
+                                        <label>
+                                            Driver mobile
+                                            <input
+                                                type="tel"
+                                                value={reviewCustomDriverPhone}
+                                                onChange={(e) => setReviewCustomDriverPhone(e.target.value)}
+                                                placeholder="10-digit mobile"
+                                            />
+                                        </label>
+                                    </>
+                                ) : (
+                                    <>
+                                        <label>
+                                            Company driver
+                                            <select value={reviewDriverId} onChange={(e) => setReviewDriverId(e.target.value)}>
+                                                <option value="">-- Unassigned --</option>
+                                                <option value="custom">+ Custom / Outsourced Driver</option>
+                                                {(driversList || []).map(d => (
+                                                    <option key={d._id} value={d._id}>
+                                                        {d.name}{d.mobile ? ` (${d.mobile})` : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                        {reviewDriverId === 'custom' && (
+                                            <div className="lk-pair" style={{ marginTop: '6px' }}>
+                                                <label>
+                                                    Driver name
+                                                    <input
+                                                        type="text"
+                                                        value={reviewCustomDriverName}
+                                                        onChange={(e) => setReviewCustomDriverName(e.target.value)}
+                                                        placeholder="Name"
+                                                    />
+                                                </label>
+                                                <label>
+                                                    Mobile
+                                                    <input
+                                                        type="tel"
+                                                        value={reviewCustomDriverPhone}
+                                                        onChange={(e) => setReviewCustomDriverPhone(e.target.value)}
+                                                        placeholder="Mobile"
+                                                    />
+                                                </label>
                                             </div>
                                         )}
-                                    </div>
+                                    </>
+                                )}
 
-                                    {/* Action */}
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '4px', minHeight: '36px', flexWrap: 'wrap' }}>
-                                        {(() => {
-                                            const dayDateKey = day.date ? String(day.date).slice(0, 10) : '';
-                                            const bkgIdTarget = String(booking?._id || '');
-                                            const bkgCodeTarget = String(booking?.bookingCode || booking?.bookingId || booking?.rawBookingId || '');
-                                            const matchedRowDrs = (companyDrsDuties || []).find(dr => {
-                                                if (day.drsDutyObj?._id && String(dr._id) === String(day.drsDutyObj._id)) return true;
-                                                const drBkgRef = String(dr.bookingRef?._id || dr.bookingRef || '');
-                                                const sameBooking = (bkgIdTarget && drBkgRef === bkgIdTarget) || (bkgCodeTarget && dr.bookingId === bkgCodeTarget);
-                                                if (!sameBooking) return false;
-                                                const drDate = dr.date ? toISTDateString(dr.date) : '';
-                                                if (dayDateKey && drDate && drDate !== dayDateKey) return false;
-                                                const sameDriver = day.driverName && (dr.driver?.name === day.driverName || dr.customDriverName === day.driverName);
-                                                const sameCar = day.vehicleNumber && (dr.vehicle?.carNumber === day.vehicleNumber || dr.customCarNumber === day.vehicleNumber);
-                                                return Boolean(sameDriver || sameCar || Number(dr.dayNo) === Number(day.dayNo));
-                                            }) || day.drsDutyObj;
-                                            const slipSt = matchedRowDrs?.dutySlip?.status;
-                                            if (!matchedRowDrs || (slipSt !== 'Opened' && slipSt !== 'Closed')) return null;
-                                            const displayKm = matchedRowDrs.dutySlip?.totalWithExtraKm ?? matchedRowDrs.dutySlip?.totalKm ?? 0;
+                                {reviewAvailList.length > 0 && (
+                                    <p className="lk-green">Available · {reviewAvailList.map(e => e.label).join(', ')}</p>
+                                )}
+                                {reviewBusyList.length > 0 && (
+                                    <p className="lk-red">
+                                        Busy · {reviewBusyList.map(e => `${e.label} (${e.reason})`).join(', ')}
+                                    </p>
+                                )}
+
+                                {reviewVehicle.kind === 'outside' && reviewEvalList.length > 0 && (
+                                    <section className="lk-price">
+                                        <div className="lk-flex lk-spread">
+                                            <b>Buy rate per duty</b>
+                                            <span className="lk-pill dim">Vendor payout</span>
+                                        </div>
+                                        <label className="lk-rupees">
+                                            ₹
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                placeholder="Enter agreed rate"
+                                                value={reviewBuyRate}
+                                                onChange={(e) => setReviewBuyRate(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') {
+                                                        e.preventDefault();
+                                                        handleCommitVehicleAssignment(false);
+                                                    }
+                                                }}
+                                            />
+                                        </label>
+                                        <small>
+                                            {reviewVehicle.sampleRate > 0
+                                                ? `Recent rate · ${formatMoney(reviewVehicle.sampleRate, true)}`
+                                                : 'Enter agreed vendor buy rate (optional if TBD)'}
+                                        </small>
+                                        <div className="lk-flex lk-spread lk-subtotal">
+                                            <span>{reviewAvailList.length || selectedIndices.length} {(reviewAvailList.length || selectedIndices.length) === 1 ? 'duty' : 'duties'} · Total buy</span>
+                                            <strong className="lk-gold">
+                                                {reviewBuyRate !== '' && Number(reviewBuyRate) >= 0
+                                                    ? formatMoney(Math.round(Number(reviewBuyRate) * (reviewAvailList.length || selectedIndices.length) * 100) / 100, true)
+                                                    : '—'}
+                                            </strong>
+                                        </div>
+                                    </section>
+                                )}
+
+                                {reviewAvailList.length > 0 && (
+                                    <button
+                                        type="button"
+                                        className="lk-primary lk-wide"
+                                        onClick={() => handleCommitVehicleAssignment(false)}
+                                    >
+                                        Assign · {reviewAvailList.length} {reviewAvailList.length === 1 ? 'duty' : 'duties'}
+                                    </button>
+                                )}
+                                {reviewBusyList.length > 0 && (
+                                    <button
+                                        type="button"
+                                        className="lk-wide"
+                                        onClick={() => handleCommitVehicleAssignment(true)}
+                                        style={{ marginTop: '8px' }}
+                                    >
+                                        Override &amp; Assign all {selectedIndices.length} selected
+                                    </button>
+                                )}
+                            </div>
+                        </>
+                    )}
+
+                    {/* PANEL MODE: ADD EXTRA CAB REVIEW */}
+                    {panelMode === 'add-review' && additionDraft && reviewVehicle && (
+                        <>
+                            <button type="button" className="lk-plain lk-blue" style={{ marginTop: '10px' }} onClick={() => setPanelMode('add')}>
+                                ‹ Back to vehicles
+                            </button>
+                            <div className="lk-box">
+                                <small className="lk-gold">
+                                    {formatShortDayLabel(additionDraft.date)} · {additionDraft.time} · Additional duty
+                                </small>
+                                <h2 style={{ marginTop: '8px' }}>{reviewVehicle.displayPlate || reviewVehicle.plate}</h2>
+                                <p>{reviewVehicle.model} · {reviewVehicle.kind === 'outside' ? reviewVehicle.vendorName : 'Company'}</p>
+                                {reviewVehicle.kind === 'outside' ? (
+                                    <>
+                                        <label>
+                                            Vendor driver
+                                            <input
+                                                type="text"
+                                                value={reviewCustomDriverName}
+                                                onChange={(e) => setReviewCustomDriverName(e.target.value)}
+                                                placeholder="Driver name (optional)"
+                                            />
+                                        </label>
+                                        <label>
+                                            Driver mobile
+                                            <input
+                                                type="tel"
+                                                value={reviewCustomDriverPhone}
+                                                onChange={(e) => setReviewCustomDriverPhone(e.target.value)}
+                                                placeholder="10-digit mobile"
+                                            />
+                                        </label>
+                                    </>
+                                ) : (
+                                    <label>
+                                        Company driver
+                                        <select value={reviewDriverId} onChange={(e) => setReviewDriverId(e.target.value)}>
+                                            <option value="">-- Unassigned --</option>
+                                            <option value="custom">+ Custom Driver</option>
+                                            {(driversList || []).map(d => (
+                                                <option key={d._id} value={d._id}>{d.name}</option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                )}
+                                {(() => {
+                                    const av = checkDateAddAvailability(reviewVehicle, additionDraft.date, reviewCustomDriverName || null, reviewDriverId || null);
+                                    return (
+                                        <p className={av.free ? 'lk-green' : 'lk-red'}>
+                                            {av.free ? `Available · ${formatShortDayLabel(additionDraft.date)}` : av.reason}
+                                        </p>
+                                    );
+                                })()}
+                                {reviewVehicle.kind === 'outside' && (
+                                    <section className="lk-price">
+                                        <div className="lk-flex lk-spread">
+                                            <b>Buy rate per duty</b>
+                                            <span className="lk-pill dim">Vendor payout</span>
+                                        </div>
+                                        <label className="lk-rupees">
+                                            ₹
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="0.01"
+                                                placeholder="Enter agreed rate"
+                                                value={reviewBuyRate}
+                                                onChange={(e) => setReviewBuyRate(e.target.value)}
+                                            />
+                                        </label>
+                                    </section>
+                                )}
+                                <p>Customer rate · {additionDraft.amt ? formatMoney(additionDraft.amt) : 'Pending (set in table/edit)'}</p>
+                                <button type="button" className="lk-primary lk-wide" onClick={handleCommitExtraCab}>
+                                    Add cab · {formatShortDayLabel(additionDraft.date)}
+                                </button>
+                            </div>
+                            <button type="button" className="lk-wide" onClick={() => { setAdditionDraft(null); setPanelMode('list'); }}>
+                                Cancel
+                            </button>
+                        </>
+                    )}
+
+                    {/* PANEL MODE: QUICK VENDOR / ADD OUTSIDE VEHICLE */}
+                    {panelMode === 'quick-vendor' && (
+                        <>
+                            <button type="button" className="lk-plain lk-blue" style={{ marginTop: '10px' }} onClick={() => setPanelMode(additionDraft ? 'add' : 'list')}>
+                                ‹ Back
+                            </button>
+                            <form className="lk-box" onSubmit={handleSubmitQuickVendor}>
+                                <label>
+                                    Vendor / Owner
+                                    {quickVendorForm.existingVendor && outsideVendorGroups.length > 0 ? (
+                                        <select
+                                            value={quickVendorForm.owner}
+                                            onChange={(e) => setQuickVendorForm(f => ({ ...f, owner: e.target.value }))}
+                                        >
+                                            {outsideVendorGroups.map(g => (
+                                                <option key={g.name} value={g.name}>{g.name}</option>
+                                            ))}
+                                        </select>
+                                    ) : (
+                                        <input
+                                            required
+                                            list="lkVendorAutoList"
+                                            value={quickVendorForm.owner}
+                                            onChange={(e) => setQuickVendorForm(f => ({ ...f, owner: e.target.value }))}
+                                            placeholder="Vendor or travel agency name"
+                                        />
+                                    )}
+                                </label>
+                                {!quickVendorForm.existingVendor && (
+                                    <label>
+                                        Vendor mobile (optional)
+                                        <input
+                                            type="tel"
+                                            value={quickVendorForm.mobile}
+                                            onChange={(e) => setQuickVendorForm(f => ({ ...f, mobile: e.target.value }))}
+                                            placeholder="10 digits"
+                                        />
+                                    </label>
+                                )}
+                                <label>
+                                    Registration plate (optional if TBA)
+                                    <input
+                                        value={quickVendorForm.plate}
+                                        onChange={(e) => setQuickVendorForm(f => ({ ...f, plate: e.target.value.toUpperCase() }))}
+                                        placeholder="e.g. RJ27TB2099"
+                                    />
+                                </label>
+                                <label>
+                                    Vehicle type
+                                    <select
+                                        value={quickVendorForm.model}
+                                        onChange={(e) => setQuickVendorForm(f => ({ ...f, model: e.target.value }))}
+                                    >
+                                        <option value="Innova Crysta">Innova Crysta</option>
+                                        <option value="Tempo Traveller">Tempo Traveller</option>
+                                        <option value="Swift Dzire">Swift Dzire</option>
+                                        <option value="Ertiga">Ertiga</option>
+                                        <option value="Urbania">Urbania</option>
+                                        <option value="Cab">Other / Cab</option>
+                                    </select>
+                                </label>
+                                <label>
+                                    Driver name (optional)
+                                    <input
+                                        value={quickVendorForm.person}
+                                        onChange={(e) => setQuickVendorForm(f => ({ ...f, person: e.target.value }))}
+                                        placeholder="Driver name"
+                                    />
+                                </label>
+                                <label>
+                                    Driver mobile (optional)
+                                    <input
+                                        type="tel"
+                                        value={quickVendorForm.phone}
+                                        onChange={(e) => setQuickVendorForm(f => ({ ...f, phone: e.target.value }))}
+                                        placeholder="10 digits"
+                                    />
+                                </label>
+                                <button type="submit" className="lk-primary lk-wide">Add &amp; review</button>
+                            </form>
+                        </>
+                    )}
+
+                    {/* PANEL MODE: LIST / ADD EXTRA CAB */}
+                    {(panelMode === 'list' || panelMode === 'add') && (
+                        <>
+                            {panelMode === 'add' && additionDraft ? (
+                                <section className="lk-summary lk-extra">
+                                    <div className="lk-flex lk-spread">
+                                        <b>Cab {assignItinerary.filter(r => toAssignDateStr(r.date) === additionDraft.date).length + 1}</b>
+                                        <button type="button" className="lk-plain lk-blue" onClick={() => { setAdditionDraft(null); setPanelMode('list'); }}>Cancel</button>
+                                    </div>
+                                    <div className="lk-days">
+                                        {distinctBookingDates.map(dObj => (
+                                            <button
+                                                key={dObj.date}
+                                                type="button"
+                                                className={additionDraft.date === dObj.date ? 'on' : ''}
+                                                onClick={() => beginAddExtraCab(dObj.date)}
+                                            >
+                                                {formatDayNumOnly(dObj.date, dObj.dayNo)}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <small>Existing duties stay unchanged</small>
+                                    <div className="lk-flex lk-spread lk-timing">
+                                        <label>
+                                            Pickup time
+                                            <input
+                                                type="time"
+                                                value={parseTimeTo24(additionDraft.time) || '10:00'}
+                                                onChange={(e) => setAdditionDraft(d => ({ ...d, time: format24To12(e.target.value) }))}
+                                            />
+                                        </label>
+                                        <label>
+                                            Customer rate (₹)
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                placeholder="Set now / later"
+                                                value={additionDraft.amt}
+                                                onChange={(e) => setAdditionDraft(d => ({ ...d, amt: e.target.value }))}
+                                            />
+                                        </label>
+                                    </div>
+                                    <label style={{ display: 'block', marginTop: '10px', fontSize: '12px', color: '#c5d1e3' }}>
+                                        Guest Tour / Duty Details
+                                        <input
+                                            type="text"
+                                            style={{ display: 'block', width: '100%', marginTop: '5px', padding: '7px 10px', background: '#0b1323' }}
+                                            placeholder="Guest Tour / Route / Pickup Details..."
+                                            value={additionDraft.duty || ''}
+                                            onChange={(e) => setAdditionDraft(d => ({ ...d, duty: e.target.value }))}
+                                        />
+                                    </label>
+                                </section>
+                            ) : (
+                                <>
+                                    <button type="button" className="lk-wide lk-launch" onClick={() => beginAddExtraCab()}>
+                                        ＋ Add cab
+                                    </button>
+                                    <section className="lk-summary">
+                                        <div className="lk-flex lk-spread">
+                                            <div>
+                                                <small>Selected duties</small>
+                                                <b>{selectedIndices.length} of {assignItinerary.length}</b>
+                                            </div>
+                                            <div>
+                                                <small>Available for all</small>
+                                                <b className="lk-green">{availableForAllCount} vehicles</b>
+                                            </div>
+                                        </div>
+                                        <div className="lk-days">
+                                            {assignItinerary.map((r, i) => (
+                                                <button
+                                                    key={i}
+                                                    type="button"
+                                                    className={selectedIndices.includes(i) ? 'on' : ''}
+                                                    onClick={() => toggleRowSelect(i)}
+                                                >
+                                                    {formatDayNumOnly(r.date, r.dayNo)}{getTotalCarsOnDate(i) > 1 ? `·${getCabNoForRow(i)}` : ''}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <small style={{ margin: '8px 0 0' }}>Live availability across Master Calendar</small>
+                                    </section>
+                                </>
+                            )}
+
+                            <label className="lk-sub">
+                                Fleet source
+                                <select
+                                    className="lk-wide"
+                                    style={{ marginBottom: '10px', color: 'white', marginTop: '5px' }}
+                                    value={fleetTab}
+                                    onChange={(e) => {
+                                        setFleetTab(Number(e.target.value));
+                                        setSearchQuery('');
+                                        setSelectedVendorFilter('');
+                                    }}
+                                >
+                                    <option value={1}>Company cars ({companyFleetPool.length})</option>
+                                    <option value={2}>Outside vendors ({outsideVendorGroups.length})</option>
+                                </select>
+                            </label>
+
+                            <input
+                                ref={searchInputRef}
+                                className="lk-search"
+                                style={{ marginBottom: '14px' }}
+                                aria-label="Search fleet"
+                                placeholder="Search plate, driver, vendor or mobile"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        if (filteredVehicles.length >= 1) openVehicleReview(filteredVehicles[0]);
+                                    }
+                                }}
+                            />
+
+                            <div>
+                                {fleetTab === 2 && !selectedVendorFilter && !normSearch ? (
+                                    <>
+                                        <h3>Vendors</h3>
+                                        {outsideVendorGroups.length === 0 ? (
+                                            <small>No saved outside vendors yet. Click Quick vendor below to add one.</small>
+                                        ) : outsideVendorGroups.map(vg => (
+                                            <button
+                                                key={vg.name}
+                                                type="button"
+                                                className="lk-vehicle"
+                                                onClick={() => setSelectedVendorFilter(vg.name)}
+                                            >
+                                                <span className="lk-avatar">{vg.name[0]?.toUpperCase() || 'V'}</span>
+                                                <div>
+                                                    <strong>{vg.name}</strong>
+                                                    <small>{vg.count} {vg.count === 1 ? 'vehicle' : 'vehicles'}</small>
+                                                </div>
+                                                <span className="lk-push lk-gold">›</span>
+                                            </button>
+                                        ))}
+                                    </>
+                                ) : (
+                                    <>
+                                        {fleetTab === 2 && selectedVendorFilter && (
+                                            <button type="button" className="lk-plain lk-blue" onClick={() => setSelectedVendorFilter('')}>
+                                                ‹ All vendors
+                                            </button>
+                                        )}
+                                        <h3>{selectedVendorFilter || (fleetTab === 2 ? 'Matching outside vehicles' : 'Company cars')}</h3>
+                                        {filteredVehicles.length === 0 ? (
+                                            <small>No match. Check the number or add an outside vehicle.</small>
+                                        ) : filteredVehicles.map(item => {
+                                            const count = additionDraft ? 1 : selectedIndices.length;
+                                            const availCount = additionDraft
+                                                ? (checkDateAddAvailability(item, additionDraft.date).free ? 1 : 0)
+                                                : selectedIndices.filter(idx => checkRowAvailability(item, idx).free).length;
+                                            const statusClass = !count ? 'lk-blue' : (availCount === count ? 'lk-green' : (availCount > 0 ? 'lk-gold' : 'lk-red'));
+                                            const statusText = !count ? 'Select days' : (availCount === count ? 'Available' : (availCount > 0 ? `${availCount}/${count} days` : 'Busy'));
                                             return (
                                                 <button
+                                                    key={item.key}
                                                     type="button"
-                                                    onClick={() => setViewingDutySlip(matchedRowDrs)}
-                                                    style={{
-                                                        padding: '5px 7px',
-                                                        background: slipSt === 'Closed' ? 'rgba(16, 185, 129, 0.22)' : 'rgba(245, 158, 11, 0.22)',
-                                                        color: slipSt === 'Closed' ? '#34d399' : '#fbbf24',
-                                                        border: `1px solid ${slipSt === 'Closed' ? 'rgba(16, 185, 129, 0.5)' : 'rgba(245, 158, 11, 0.5)'}`,
-                                                        borderRadius: '6px',
-                                                        fontSize: '10.5px',
-                                                        fontWeight: '900',
-                                                        cursor: 'pointer',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        gap: '3px',
-                                                        whiteSpace: 'nowrap'
-                                                    }}
-                                                    title={slipSt === 'Closed'
-                                                        ? `View Signed Duty Slip (${displayKm} KM) & Add Extra Office KM`
-                                                        : 'View Live Opened Duty Slip'}
+                                                    className="lk-vehicle"
+                                                    onClick={() => openVehicleReview(item)}
                                                 >
-                                                    <Eye size={12} />
-                                                    {slipSt === 'Closed' ? `${displayKm}km` : 'Live'}
+                                                    <VehicleSilhouette isBus={isBusModel(item.model)} />
+                                                    <div>
+                                                        <strong>{item.displayPlate || item.plate}</strong>
+                                                        <small>{item.model}{item.defaultDriverName ? ` · ${item.defaultDriverName}` : ''}</small>
+                                                        {item.vendorName && !selectedVendorFilter && <small>{item.vendorName}</small>}
+                                                    </div>
+                                                    <div className={`lk-push ${statusClass}`}>
+                                                        {statusText}　›
+                                                    </div>
                                                 </button>
                                             );
-                                        })()}
+                                        })}
+                                    </>
+                                )}
+                            </div>
 
-                                        <button
-                                            type="button"
-                                            onClick={() => handleAddCarForDate(idx)}
-                                            style={{
-                                                padding: '5px 7px',
-                                                background: 'rgba(16, 185, 129, 0.16)',
-                                                color: '#34d399',
-                                                border: '1px solid rgba(16, 185, 129, 0.45)',
-                                                borderRadius: '6px',
-                                                fontSize: '10.5px',
-                                                fontWeight: '800',
-                                                cursor: 'pointer',
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: '3px',
-                                                whiteSpace: 'nowrap'
-                                            }}
-                                            title="Add an additional car for this date"
-                                        >
-                                            <Plus size={12} /> Car
+                            {fleetTab === 2 && (
+                                <div style={{ marginTop: '10px' }}>
+                                    <button type="button" className="lk-wide lk-gold" onClick={() => openQuickVendorPanel(false)}>
+                                        ＋ Quick vendor
+                                    </button>
+                                    {outsideVendorGroups.length > 0 && (
+                                        <button type="button" className="lk-wide" onClick={() => openQuickVendorPanel(true)}>
+                                            ＋ Vehicle for existing vendor
                                         </button>
-
-                                        {hasAssignedDriverOrCar && (
-                                            <button
-                                                type="button"
-                                                onClick={() => handleClearDayDriverAndVehicle(idx)}
-                                                style={{
-                                                    padding: '5px 6px',
-                                                    background: 'rgba(239, 68, 68, 0.14)',
-                                                    color: '#fca5a5',
-                                                    border: '1px solid rgba(239, 68, 68, 0.35)',
-                                                    borderRadius: '6px',
-                                                    fontSize: '10.5px',
-                                                    cursor: 'pointer',
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center'
-                                                }}
-                                                title="Remove Driver & Vehicle from this day"
-                                            >
-                                                <RotateCcw size={12} />
-                                            </button>
-                                        )}
-
-                                        {otherSelectedCount > 0 && (
-                                            <button
-                                                type="button"
-                                                onClick={() => handleCopyRowToSelected(idx, 'full')}
-                                                style={{
-                                                    padding: '5px 7px',
-                                                    background: 'rgba(245, 158, 11, 0.2)',
-                                                    color: '#fbbf24',
-                                                    border: '1px solid rgba(245, 158, 11, 0.5)',
-                                                    borderRadius: '6px',
-                                                    fontSize: '10px',
-                                                    fontWeight: '900',
-                                                    cursor: 'pointer',
-                                                    whiteSpace: 'nowrap'
-                                                }}
-                                                title={`Copy this row (Driver, Cab, Tour & Amount) to ${otherSelectedCount} selected row(s)`}
-                                            >
-                                                Copy→Sel ({otherSelectedCount})
-                                            </button>
-                                        )}
-
-                                        {totalCarsForDate > 1 && (
-                                            <button
-                                                type="button"
-                                                onClick={() => handleRemoveCarRow(idx)}
-                                                style={{
-                                                    padding: '5px 7px',
-                                                    background: 'rgba(239, 68, 68, 0.15)',
-                                                    color: '#f87171',
-                                                    border: '1px solid rgba(239, 68, 68, 0.4)',
-                                                    borderRadius: '6px',
-                                                    fontSize: '10.5px',
-                                                    cursor: 'pointer',
-                                                    display: 'inline-flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center'
-                                                }}
-                                                title="Remove this car row"
-                                            >
-                                                <Trash2 size={13} />
-                                            </button>
-                                        )}
-
-                                        {idx === 0 && assignItinerary.length > 1 && otherSelectedCount === 0 ? (
-                                            <button
-                                                type="button"
-                                                onClick={() => handleCopyDayToAll(0, 'all')}
-                                                style={{
-                                                    padding: '5px 7px',
-                                                    background: 'rgba(245, 158, 11, 0.18)',
-                                                    color: '#fbbf24',
-                                                    border: '1px solid rgba(245, 158, 11, 0.45)',
-                                                    borderRadius: '6px',
-                                                    fontSize: '10.5px',
-                                                    fontWeight: '800',
-                                                    cursor: 'pointer',
-                                                    whiteSpace: 'nowrap'
-                                                }}
-                                                title="Copy Day 1 Driver & Vehicle to all days (preserves tour & rate)"
-                                            >
-                                                Copy Cab ↓
-                                            </button>
-                                        ) : null}
-                                    </div>
+                                    )}
                                 </div>
+                            )}
+                        </>
+                    )}
+                </aside>
+            </div>
+
+            {/* MODALS FOR CHANGE DRIVER / LIVE DRS PREVIEW / CHANGE HISTORY */}
+            {modalDialog && (
+                <div className="lk-dialog-backdrop" onClick={() => setModalDialog(null)}>
+                    <div className="lk-dialog" onClick={(e) => e.stopPropagation()}>
+                        {modalDialog.type === 'change-driver' && (() => {
+                            const r = assignItinerary[modalDialog.idx];
+                            if (!r) return null;
+                            const isOutside = Boolean(r.isOutsideCar);
+                            return (
+                                <>
+                                    <div className="lk-flex lk-spread">
+                                        <h2>Change driver · {formatShortDayLabel(r.date)}</h2>
+                                        <button type="button" className="lk-plain" onClick={() => setModalDialog(null)}>✕</button>
+                                    </div>
+                                    <form className="lk-box" onSubmit={handleSubmitChangeDriver}>
+                                        <h3>{r.vehicleNumber || 'Outside Car'}</h3>
+                                        <p>{isOutside ? (r.ownerName || 'Outside vendor') : 'Company fleet'} · {r.time}</p>
+                                        {!isOutside && (
+                                            <label>
+                                                Driver for this duty
+                                                <select
+                                                    value={changeDriverForm.selectVal}
+                                                    onChange={(e) => setChangeDriverForm(f => ({ ...f, selectVal: e.target.value }))}
+                                                >
+                                                    <option value="">-- Choose driver --</option>
+                                                    <option value="custom">+ Custom / Outsourced Driver</option>
+                                                    {effDriverListForModal.map(d => (
+                                                        <option key={d._id} value={d._id}>
+                                                            {d.name}{!d._free ? ' (Busy this date)' : ''}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </label>
+                                        )}
+                                        {(isOutside || changeDriverForm.selectVal === 'custom') && (
+                                            <>
+                                                <label>
+                                                    Driver name
+                                                    <input
+                                                        required
+                                                        maxLength={70}
+                                                        value={changeDriverForm.customName}
+                                                        onChange={(e) => setChangeDriverForm(f => ({ ...f, customName: e.target.value }))}
+                                                    />
+                                                </label>
+                                                <label>
+                                                    Replacement mobile (optional)
+                                                    <input
+                                                        type="tel"
+                                                        value={changeDriverForm.customPhone}
+                                                        onChange={(e) => setChangeDriverForm(f => ({ ...f, customPhone: e.target.value }))}
+                                                        placeholder="10 digits"
+                                                    />
+                                                </label>
+                                            </>
+                                        )}
+                                        <small>Only this duty will change. The vehicle and other dates stay the same.</small>
+                                        <button type="submit" className="lk-primary lk-wide">Update driver</button>
+                                    </form>
+                                </>
                             );
-                        })}
-                    </div>
-                </div>
+                        })()}
 
-                {/* Footer */}
-                <div style={{
-                    padding: '14px 22px',
-                    background: '#0f172a',
-                    borderTop: '1px solid rgba(255,255,255,0.08)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: '10px'
-                }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '13px', color: 'rgba(255,255,255,0.75)', flexWrap: 'wrap' }}>
-                        {agreedBookingTotal > 0 ? (
+                        {modalDialog.type === 'drs-preview' && (
                             <>
-                                <span>
-                                    Booking Total: <strong style={{ color: '#fbbf24', fontSize: '14px' }}>
-                                        ₹{agreedBookingTotal.toLocaleString('en-IN')}
-                                    </strong>
-                                </span>
-                                <span>
-                                    Assigned Total: <strong style={{ color: isTotalMismatch ? '#f87171' : '#4ade80', fontSize: '14px' }}>
-                                        ₹{assignedRowsTotal.toLocaleString('en-IN')}
-                                    </strong>
-                                </span>
+                                <div className="lk-flex lk-spread">
+                                    <h2>Live DRS · #{bkgCode}</h2>
+                                    <button type="button" className="lk-plain" onClick={() => setModalDialog(null)}>✕</button>
+                                </div>
+                                <small style={{ marginBottom: '10px' }}>
+                                    {isSyncedLive ? 'Click any duty row below to jump and edit' : 'Save & Sync to DRS to publish duties live'}
+                                </small>
+                                <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
+                                    {assignItinerary.map((r, i) => (
+                                        <button
+                                            key={i}
+                                            type="button"
+                                            className="lk-wide"
+                                            style={{ textAlign: 'left' }}
+                                            onClick={() => { setModalDialog(null); openRowAssign(i); }}
+                                        >
+                                            {formatShortDayLabel(r.date)} · {getTotalCarsOnDate(i) > 1 ? `Cab ${getCabNoForRow(i)} · ` : ''}{r.time}　{r.vehicleNumber || (r.isOutsideCar ? 'Outside Car' : 'Unassigned')} · {r.driverName || 'No driver'}
+                                        </button>
+                                    ))}
+                                </div>
                             </>
-                        ) : (
-                            <span>
-                                Package Total: <strong style={{ color: '#4ade80', fontSize: '14px' }}>
-                                    ₹{assignedRowsTotal.toLocaleString('en-IN')}
-                                </strong>
-                            </span>
                         )}
-                        {missingAmountRows.length > 0 && (
-                            <span style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '6px',
-                                padding: '4px 10px',
-                                borderRadius: '8px',
-                                background: 'rgba(239, 68, 68, 0.15)',
-                                border: '1px solid rgba(239, 68, 68, 0.45)',
-                                color: '#fca5a5',
-                                fontSize: '11.5px',
-                                fontWeight: '800'
-                            }}>
-                                <AlertTriangle size={14} color="#f87171" />
-                                {missingAmountRows.length} row(s) missing Amount (₹) — Enter Amount in every row
-                            </span>
-                        )}
-                        {isTotalMismatch && (
-                            <span style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '6px',
-                                padding: '4px 10px',
-                                borderRadius: '8px',
-                                background: amountDifference > 0 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(245, 158, 11, 0.16)',
-                                border: amountDifference > 0 ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(245, 158, 11, 0.45)',
-                                color: amountDifference > 0 ? '#fca5a5' : '#fde68a',
-                                fontSize: '11.5px',
-                                fontWeight: '800'
-                            }}>
-                                <AlertTriangle size={14} color={amountDifference > 0 ? '#f87171' : '#fbbf24'} />
-                                {amountDifference > 0
-                                    ? `₹${amountDifference.toLocaleString('en-IN')} over limit! Max Booking Total is ₹${agreedBookingTotal.toLocaleString('en-IN')}`
-                                    : `₹${Math.abs(amountDifference).toLocaleString('en-IN')} remaining (Match exact total ₹${agreedBookingTotal.toLocaleString('en-IN')})`}
-                            </span>
-                        )}
-                    </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            style={{
-                                padding: '9px 18px',
-                                background: 'rgba(255,255,255,0.06)',
-                                color: 'white',
-                                border: '1px solid rgba(255,255,255,0.15)',
-                                borderRadius: '8px',
-                                cursor: 'pointer',
-                                fontWeight: '700',
-                                fontSize: '13px'
-                            }}
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleSaveDriverAssignments}
-                            disabled={savingAssignment || missingAmountRows.length > 0 || isTotalMismatch}
-                            title={
-                                missingAmountRows.length > 0
-                                    ? 'Fill Amount (> 0) in every row before saving & syncing to DRS'
-                                    : (isTotalMismatch
-                                        ? `Assigned Total (₹${assignedRowsTotal.toLocaleString('en-IN')}) must equal Booking Total (₹${agreedBookingTotal.toLocaleString('en-IN')})`
-                                        : 'Save & Sync to Live DRS')
-                            }
-                            style={{
-                                padding: '9px 20px',
-                                background: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch)
-                                    ? 'rgba(148, 163, 184, 0.25)'
-                                    : 'linear-gradient(135deg, #10b981, #059669)',
-                                color: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch) ? 'rgba(255,255,255,0.45)' : 'white',
-                                border: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch) ? '1px solid rgba(255,255,255,0.15)' : 'none',
-                                borderRadius: '8px',
-                                cursor: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch) ? 'not-allowed' : 'pointer',
-                                fontWeight: '900',
-                                fontSize: '13px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '8px',
-                                boxShadow: (savingAssignment || missingAmountRows.length > 0 || isTotalMismatch) ? 'none' : '0 4px 14px rgba(16, 185, 129, 0.4)'
-                            }}
-                        >
-                            <Save size={16} />
-                            <span>{savingAssignment ? 'Saving...' : 'Save & Sync to DRS'}</span>
-                        </button>
+                        {modalDialog.type === 'history' && (
+                            <>
+                                <div className="lk-flex lk-spread">
+                                    <h2>Change history</h2>
+                                    <button type="button" className="lk-plain" onClick={() => setModalDialog(null)}>✕</button>
+                                </div>
+                                <div style={{ maxHeight: '60vh', overflowY: 'auto', marginTop: '8px' }}>
+                                    {changeLogs.length === 0 ? (
+                                        <p className="lk-box">No changes made in this session yet.</p>
+                                    ) : changeLogs.map((t, idx) => (
+                                        <p key={idx} className="lk-box" style={{ margin: '8px 0', padding: '10px 14px' }}>{t}</p>
+                                    ))}
+                                </div>
+                            </>
+                        )}
                     </div>
                 </div>
-            </motion.div>
+            )}
 
-            <datalist id="assignModalVendorList">
-                {uniqueVendorsList.map((vName, vIdx) => (
-                    <option key={vIdx} value={vName} />
+            {toastMsg && (
+                <div className="lk-toast" role="status">{toastMsg}</div>
+            )}
+
+            <datalist id="lkVendorAutoList">
+                {outsideVendorGroups.map((vg, idx) => (
+                    <option key={idx} value={vg.name} />
                 ))}
             </datalist>
 
@@ -2518,16 +2733,16 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 <DutySlipModal
                     duty={viewingDutySlip}
                     company={{
-                        _id: companyId || booking?.company?._id || booking?.company,
-                        name: booking?.company?.name
+                        _id: companyId || activeBooking?.company?._id || activeBooking?.company,
+                        name: activeBooking?.company?.name
                     }}
                     readOnly={true}
                     isAdmin={true}
                     onClose={() => setViewingDutySlip(null)}
                     onUpdated={(updatedSlip) => {
-                        setViewingDutySlip((prev) => (prev ? { ...prev, dutySlip: updatedSlip } : null));
-                        setCompanyDrsDuties((prev) => prev.map((d) => (d._id === viewingDutySlip._id ? { ...d, dutySlip: updatedSlip } : d)));
-                        setAssignItinerary((prev) => prev.map((row) => (
+                        setViewingDutySlip(prev => (prev ? { ...prev, dutySlip: updatedSlip } : null));
+                        setCompanyDrsDuties(prev => prev.map(d => (d._id === viewingDutySlip._id ? { ...d, dutySlip: updatedSlip } : d)));
+                        setAssignItinerary(prev => prev.map(row => (
                             row.drsDutyObj?._id === viewingDutySlip._id
                                 ? { ...row, drsDutyObj: { ...row.drsDutyObj, dutySlip: updatedSlip } }
                                 : row
@@ -2535,6 +2750,209 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                     }}
                 />
             )}
+
+            <style>{`
+                .lk-assign-root, .lk-assign-root * { box-sizing: border-box; }
+                .lk-assign-root {
+                    --bg: #0b1120;
+                    --edge: #253045;
+                    --sub: #a6b5cc;
+                    --gold: #ffc336;
+                    --mint: #46dfb4;
+                    --blue: #74c7ff;
+                    position: fixed;
+                    inset: 0;
+                    z-index: 999999;
+                    margin: 0;
+                    color: #f6f8ff;
+                    background: var(--bg);
+                    font: 14px 'DM Sans', 'Outfit', sans-serif;
+                    color-scheme: dark;
+                }
+                .lk-assign-root button,
+                .lk-assign-root input,
+                .lk-assign-root select {
+                    font: inherit;
+                    color: inherit;
+                    background: #172135;
+                    border: 1px solid #30405b;
+                    border-radius: 8px;
+                    padding: 9px 12px;
+                    min-width: 0;
+                }
+                .lk-assign-root button { cursor: pointer; font-weight: bold; font-size: 13px; }
+                .lk-assign-root button:hover { border-color: var(--gold); }
+                .lk-assign-root button:disabled { opacity: .45; cursor: default; }
+                .lk-assign-root input:focus,
+                .lk-assign-root select:focus,
+                .lk-assign-root button:focus-visible { outline: 2px solid var(--gold); }
+                .lk-assign-root input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; cursor: pointer; margin: 0; padding: 0; }
+                .lk-assign-root h1, .lk-assign-root h2, .lk-assign-root h3, .lk-assign-root p { margin: 0; }
+                .lk-assign-root h1 { font-size: clamp(23px, 2.1vw, 33px); letter-spacing: -1px; font-weight: 700; }
+                .lk-assign-root h2 { font-size: 20px; letter-spacing: -.6px; font-weight: 700; }
+                .lk-assign-root h3 { font-size: 16px; font-weight: 700; }
+                .lk-assign-root small, .lk-assign-root .lk-sub { font-size: 12px; color: var(--sub); }
+                .lk-assign-root small { display: block; margin-top: 4px; }
+                .lk-assign-root em, .lk-assign-root .lk-gold { color: var(--gold); font-style: normal; }
+                .lk-assign-root .lk-green { color: var(--mint); }
+                .lk-assign-root .lk-blue { color: var(--blue); }
+                .lk-assign-root .lk-red { color: #ff8995; }
+                .lk-flex, .lk-hdr, .lk-foot, .lk-brand, .lk-vehicle { display: flex; align-items: center; gap: 12px; }
+                .lk-wrap { flex-wrap: wrap; }
+                .lk-spread { justify-content: space-between; }
+                .lk-push { margin-left: auto; }
+                .lk-primary { background: var(--gold) !important; color: #171405 !important; border-color: var(--gold) !important; }
+                .lk-plain { background: transparent !important; border-color: transparent !important; padding: 5px !important; }
+                .lk-brand { font-size: 21px; letter-spacing: -1px; gap: 9px; }
+                .lk-brand img { width: 37px; height: 37px; border-radius: 10px; background: #fff; padding: 2px; object-fit: contain; }
+                .lk-pill { font-size: 11px; background: #163934; color: var(--mint); border-radius: 6px; padding: 4px 7px; font-weight: bold; white-space: nowrap; }
+                .lk-pill.orange { background: #3a2e1e; color: #ffbd58; }
+                .lk-pill.dim { background: #223048; color: #c0cce0; }
+                .lk-hdr { height: 68px; padding: 0 3%; background: #10182a; border-bottom: 1px solid var(--edge); }
+                .lk-crumb { border-left: 1px solid #35425a; padding-left: 18px; margin-left: 10px; color: var(--sub); }
+                .lk-app { display: grid; grid-template-columns: minmax(0, 1fr) clamp(348px, 28vw, 438px); }
+                .lk-app.closed { grid-template-columns: 1fr; }
+                .lk-app.closed .lk-aside { display: none; }
+                .lk-main, .lk-aside { height: calc(100dvh - 68px); overflow: auto; scrollbar-width: thin; scrollbar-color: #37465f transparent; }
+                .lk-main { display: flex; flex-direction: column; }
+                .lk-page { width: 100%; max-width: 1280px; margin: 0 auto; padding: clamp(18px, 2.2vw, 42px); }
+                .lk-hero { background: linear-gradient(105deg, #17243b, #121d31); border: 1px solid #2a3a53; border-radius: 14px; padding: 19px 22px; margin: 21px 0 28px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+                .lk-hero b { font-size: 16px; display: block; margin-top: 5px; }
+                .lk-hero .lk-gold { font-size: 22px; }
+                .lk-hero small { margin: 0; }
+                .lk-hero > div:first-child { display: flex; gap: 11px; align-items: center; }
+                .lk-avatar { border-radius: 50%; background: #343349; color: #ffd260; width: 42px; height: 42px; display: grid; place-items: center; font-weight: bold; flex-shrink: 0; }
+                .lk-conflict-bar { background: rgba(234, 179, 8, 0.14); border: 1px solid rgba(234, 179, 8, 0.55); border-radius: 10px; padding: 9px 14px; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: #fde68a; }
+                .lk-sheet { margin: 14px 0; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; background: #111a2d; }
+                .lk-grid { display: grid; grid-template-columns: 18px minmax(53px, .7fr) minmax(113px, 1.2fr) minmax(125px, 1.7fr) minmax(164px, 1.55fr) auto; gap: 12px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--edge); min-height: 70px; }
+                .lk-head { background: #1a263c; min-height: 38px; padding-block: 11px; color: var(--sub); font-size: 11px; text-transform: uppercase; letter-spacing: .7px; font-weight: bold; border: none; }
+                .lk-grid.selected { background: #262738; box-shadow: inset 3px 0 var(--gold); }
+                .lk-grid > div { min-width: 0; }
+                .lk-grid > div:nth-child(5) { text-align: right; }
+                .lk-grid button { text-align: left; }
+                .lk-slot small { margin: 0; }
+                .lk-slot .lk-pill { vertical-align: middle; margin-right: 5px; }
+                .lk-regbtn, .lk-driverbtn { display: block; padding: 2px 0 !important; background: none !important; border: 0 !important; line-height: 1.4; font-size: 13.5px; }
+                .lk-regbtn:hover, .lk-driverbtn:hover { text-decoration: underline; }
+                .lk-driverbtn { color: var(--blue) !important; font-size: 13px !important; }
+                .lk-add { border: 1px dashed #987331 !important; color: var(--gold) !important; background: #3c301e77 !important; padding: 9px 12px !important; }
+                .lk-dots-wrap { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+                .lk-dots { text-align: center !important; padding: 5px 6px !important; white-space: nowrap; }
+                .lk-slip-pill { display: inline-flex; align-items: center; gap: 4px; padding: 5px 7px !important; font-size: 11px !important; background: #163934 !important; color: var(--mint) !important; border-color: rgba(70, 223, 180, 0.35) !important; white-space: nowrap; }
+                .lk-toolbar { min-height: 38px; }
+                .lk-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+                .lk-bulk-amt { display: inline-flex; align-items: center; gap: 4px; background: #0e1729; border: 1px solid #30405b; border-radius: 8px; padding: 2px 4px; }
+                .lk-bulk-amt input { width: 72px; padding: 5px 6px !important; border: none !important; background: transparent !important; font-size: 12px !important; }
+                .lk-bulk-amt button { padding: 5px 9px !important; font-size: 11.5px !important; }
+                .lk-foot { position: sticky; bottom: 0; margin-top: auto; background: #101a2e; border-top: 1px solid var(--edge); padding: 16px 3%; flex-wrap: wrap; z-index: 2; }
+                .lk-foot b { font-size: 18px; }
+                .lk-warn-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #ff8995; background: rgba(255, 137, 149, 0.12); border: 1px solid rgba(255, 137, 149, 0.35); border-radius: 7px; padding: 4px 9px; }
+                .lk-aside { background: #10182a; border-left: 1px solid #2a374f; padding: 21px 18px; }
+                .lk-summary { border: 1px solid #675434; border-radius: 10px; margin: 17px 0; padding: 13px; background: #1c2130; }
+                .lk-summary b { font-size: 16px; }
+                .lk-summary small { margin: 0 0 5px; }
+                .lk-days { display: flex; gap: 5px; margin-top: 12px; flex-wrap: wrap; }
+                .lk-days button { flex: 1; padding: 7px 2px !important; font-size: 12px !important; min-width: 37px; text-align: center; }
+                .lk-days button.on, .lk-mini-pill.on { border-color: var(--gold) !important; color: #ffce5e !important; background: #3d3020 !important; }
+                .lk-mini-pill { padding: 3px 8px !important; font-size: 11px !important; border-radius: 6px !important; }
+                .lk-search { width: 100%; background: #0b1220 !important; padding: 12px !important; font-size: 13px !important; }
+                .lk-vehicle { border: 0 !important; border-radius: 0 !important; border-bottom: 1px solid var(--edge) !important; width: 100%; background: none !important; padding: 13px 2px !important; text-align: left; gap: 9px; }
+                .lk-vehicle:hover { background: #19263c !important; }
+                .lk-vehicle small { font-weight: 400; }
+                .lk-vehicle strong { font-size: 14px; display: block; }
+                .lk-vehicle .lk-push { font-size: 11px; text-align: right; white-space: nowrap; }
+                .lk-car-svg { width: 42px; flex: none; }
+                .lk-box { padding: 16px; background: #152036; border: 1px solid #31415b; border-radius: 12px; margin: 13px 0; }
+                .lk-box p { line-height: 1.55; margin: 10px 0; }
+                .lk-box label { display: block; color: var(--sub); font-size: 13px; margin: 12px 0; }
+                .lk-box input:not([type=checkbox]), .lk-box select { display: block; width: 100%; margin-top: 5px; background: #0b1323; }
+                .lk-wide { width: 100%; margin-top: 8px; }
+                .lk-strip { display: flex; gap: 6px; margin: 13px 0; flex-wrap: wrap; }
+                .lk-strip span { height: 5px; border-radius: 4px; background: #34445e; width: 34px; }
+                .lk-strip span.done { background: var(--mint); }
+                .lk-clock { padding: 4px 5px !important; width: 106px; max-width: 100%; font-size: 12.5px !important; font-weight: bold; background: #0e1729 !important; border-color: #354562 !important; }
+                .lk-clock::-webkit-calendar-picker-indicator { cursor: pointer; margin: 0; padding: 0; }
+                .lk-tour-col { display: flex; flex-direction: column; gap: 6px; }
+                .lk-time-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+                .lk-stay-select { padding: 4px 6px !important; font-size: 11.5px !important; font-weight: 700; background: #0e1729 !important; border-color: #354562 !important; color: #c0cce0 !important; border-radius: 6px !important; }
+                .lk-duty-inline { width: 100%; padding: 6px 9px !important; font-size: 12.5px !important; font-weight: 500; background: #0b1323 !important; border: 1px solid #2b3b55 !important; border-radius: 7px !important; color: #f6f8ff !important; }
+                .lk-duty-inline::placeholder { color: #71839f; }
+                .lk-price { margin: 15px 0; border-block: 1px solid #35445d; padding: 14px 0; }
+                .lk-price .lk-rupees { display: flex !important; align-items: center; gap: 8px; margin: 9px 0 5px !important; padding: 8px 11px; background: #0b1323; border: 1px solid #51637e; border-radius: 8px; color: #ffc336 !important; font-weight: bold; font-size: 18px !important; }
+                .lk-price .lk-rupees:focus-within { border-color: var(--gold); }
+                .lk-price .lk-rupees input[type=number] { padding: 0 !important; margin: 0 !important; color: white !important; outline: none; border: 0 !important; background: transparent !important; width: 100%; }
+                .lk-subtotal { margin-top: 14px; font-size: 13px; }
+                .lk-subtotal strong { font-size: 18px; }
+                .lk-launch { color: var(--gold) !important; border-color: #766338 !important; background: #2c271c !important; margin-top: 15px; }
+                .lk-extra { margin-top: 12px; }
+                .lk-extra small { margin-top: 9px; line-height: 1.4; }
+                .lk-timing { margin-top: 12px; }
+                .lk-timing label { font-size: 12px; color: #c5d1e3; flex: 1; min-width: 0; }
+                .lk-timing input { display: block; margin-top: 5px; padding: 7px !important; width: 100%; background: #0b1323 !important; color: white !important; }
+                .lk-extra .lk-days { margin-top: 6px; }
+                .lk-rates, .lk-pair { display: grid; grid-template-columns: 1fr 1.12fr; gap: 10px; align-items: center; font-variant-numeric: tabular-nums; }
+                .lk-rates > * { white-space: nowrap; text-align: right; }
+                .lk-rateEdit { background: transparent !important; border: 0 !important; padding: 5px 0 !important; text-align: right !important; font-size: inherit; }
+                .lk-rateEdit:hover { text-decoration: underline; }
+                .lk-rateEdit span { font-size: 12px; }
+                .lk-pair label { margin: 2px 0; white-space: nowrap; }
+                .lk-pair input { width: 100%; }
+                .lk-buy-input { color: var(--gold) !important; border-color: #80632e !important; font-weight: bold; }
+                .lk-dialog-backdrop { position: fixed; inset: 0; z-index: 1000000; background: rgba(3, 7, 18, 0.78); display: flex; align-items: center; justify-content: center; padding: 16px; }
+                .lk-dialog { border: 1px solid #3d4960; background: #10182a; border-radius: 14px; width: min(480px, 95vw); padding: 16px; color: #f6f8ff; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75); }
+                .lk-toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #ecf6ff; color: #0e1929; padding: 13px 20px; border-radius: 10px; box-shadow: 0 8px 35px #0007; z-index: 1000001; font-weight: bold; }
+                .lk-assign-root button, .lk-assign-root small, .lk-assign-root b { overflow-wrap: anywhere; }
+                @media(min-width: 961px) {
+                    .lk-grid { grid-template-columns: 18px .68fr minmax(195px, 1.7fr) minmax(135px, 1.45fr) minmax(145px, 1.25fr) auto; }
+                }
+                @media(max-width: 1150px) {
+                    .lk-hero { gap: 16px; padding: 15px; }
+                    .lk-hero b { font-size: 14px; }
+                    .lk-grid { gap: 7px; padding: 12px 10px; font-size: 13px; }
+                    .lk-hero .lk-avatar { display: none; }
+                    .lk-crumb { display: none; }
+                    .lk-page { padding: 16px; }
+                    .lk-tools button { padding: 7px !important; }
+                }
+                @media(max-width: 1050px) and (min-width: 961px) {
+                    .lk-grid { gap: 5px; padding-inline: 7px; }
+                    .lk-head { font-size: 10px; }
+                    .lk-clock { width: 106px; }
+                }
+                @media(max-width: 960px) {
+                    .lk-app { display: block; }
+                    .lk-aside { position: fixed; right: 0; top: 0; height: 100dvh; width: min(395px, 100vw); z-index: 999999; box-shadow: -40px 0 150px 70vw rgba(3, 7, 20, 0.72); }
+                    .lk-hdr { gap: 6px; }
+                    .lk-brand { font-size: 17px; }
+                    .lk-brand img { width: 29px; height: 29px; }
+                    .lk-hdr .lk-pill { display: none; }
+                }
+                @media(max-width: 640px) {
+                    .lk-grid { grid-template-columns: 18px 1fr minmax(118px, 1.3fr) auto; }
+                    .lk-head { display: flex; min-height: 0; }
+                    .lk-head div { display: none; }
+                    .lk-head:after { content: "Select all"; }
+                    .lk-grid > div:nth-child(2) { grid-column: 2 / 4; grid-row: 1; }
+                    .lk-grid > .lk-tour-col { grid-column: 2 / 5; grid-row: 2; }
+                    .lk-grid > .lk-slot { grid-column: 2 / 5; padding-right: 0; grid-row: 3; }
+                    .lk-grid > .lk-rates { grid-column: 2 / 5; grid-row: 4; width: 100%; padding-top: 6px; border-top: 1px solid var(--edge); }
+                    .lk-grid > .lk-dots-wrap { grid-row: 1; grid-column: 4; }
+                    .lk-rates > * { text-align: left !important; }
+                    .lk-rates > :first-child:before, .lk-rates > :last-child:before { display: block; color: var(--sub); font: 12px 'DM Sans', sans-serif; margin-bottom: 3px; content: "Customer"; }
+                    .lk-rates > :last-child:before { content: "Buy rate"; }
+                    .lk-page { padding: 13px; }
+                    .lk-hero { margin: 12px 0 18px; }
+                    .lk-hero > div { width: 46%; }
+                    .lk-hero .lk-push { margin: 0; }
+                    .lk-foot { gap: 8px; }
+                    .lk-foot button, .lk-hdr button { font-size: 12px !important; padding: 8px !important; }
+                    .lk-brand { gap: 5px; }
+                    .lk-add { padding: 6px !important; }
+                    .lk-hero b { font-size: 13px; }
+                    .lk-clock { font-size: 12px !important; }
+                    .lk-toolbar { align-items: flex-start; }
+                }
+            `}</style>
         </div>
     );
 }

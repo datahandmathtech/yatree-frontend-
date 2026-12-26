@@ -106,6 +106,9 @@ const parseIstCalendarParts = (dateVal) => {
     if (!str || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return null;
     const [y, m, d] = str.split('-').map(Number);
     const utcDate = new Date(Date.UTC(y, m - 1, d));
+    if (isNaN(utcDate.getTime()) || utcDate.getUTCFullYear() !== y || utcDate.getUTCMonth() !== m - 1 || utcDate.getUTCDate() !== d) {
+        return null;
+    }
     return {
         year: y,
         monthIdx: m - 1,
@@ -129,6 +132,53 @@ const formatFullDateLabel = (dateVal) => {
 const formatWeekdayShort = (dateVal) => {
     const p = parseIstCalendarParts(dateVal);
     return p ? p.weekday : '';
+};
+
+const isMeaningfulDateVal = (val) => {
+    if (val === null || val === undefined || val === '') return false;
+    const s = String(val).trim().toLowerCase();
+    return Boolean(
+        s &&
+        s !== '-' &&
+        s !== '--' &&
+        s !== '—' &&
+        s !== 'n/a' &&
+        s !== 'na' &&
+        s !== 'tba' &&
+        s !== 'tbd' &&
+        s !== 'null' &&
+        s !== 'undefined'
+    );
+};
+
+const formatCheckOutLabel = (dateVal, referenceDateVal = '') => {
+    if (!isMeaningfulDateVal(dateVal)) return null;
+    const parsed = parseIstCalendarParts(dateVal);
+    if (parsed) return `${parsed.day} ${parsed.monthLabel} ${parsed.year}`;
+
+    if (typeof dateVal === 'string') {
+        const shortMatch = dateVal.trim().match(/^(\d{1,2})[-/](\d{1,2})$/);
+        if (shortMatch) {
+            const day = parseInt(shortMatch[1], 10);
+            const month = parseInt(shortMatch[2], 10);
+            if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+                const refParts = parseIstCalendarParts(referenceDateVal);
+                let year = refParts?.year || null;
+                if (year && refParts.monthIdx >= 9 && (month - 1) <= 2) {
+                    year += 1;
+                }
+                if (year) {
+                    const check = new Date(Date.UTC(year, month - 1, day));
+                    if (check.getUTCMonth() === month - 1 && check.getUTCDate() === day) {
+                        return `${day} ${SHORT_MONTHS[month - 1]} ${year}`;
+                    }
+                } else {
+                    return `${day} ${SHORT_MONTHS[month - 1]}`;
+                }
+            }
+        }
+    }
+    return null;
 };
 
 const formatTourRangeLabel = (dutiesList = [], fallbackDateStr = '') => {
@@ -2109,12 +2159,16 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
                     const uniqueHotels = [...new Set(activeDuties.map(d => (d.hotel || d.pickupPoint || '').trim()).filter(v => v && v !== '-'))];
                     const hotelSummary = uniqueHotels.length > 0 ? uniqueHotels.join(', ') : '-';
 
-                    const rawCheckOut = activeSelectedDuty?.cOut
-                        || activeSelectedDuty?.checkOut
-                        || activeSelectedDuty?.bookingRef?.travelEndDate
-                        || activeDuties.find(d => d?.bookingRef?.travelEndDate)?.bookingRef?.travelEndDate
-                        || (isPackageView && activeDuties.length > 0 ? activeDuties[activeDuties.length - 1]?.date : null);
-                    const checkOutSummary = rawCheckOut ? formatFullDateLabel(rawCheckOut) : null;
+                    const rawCheckOut = [
+                        activeSelectedDuty?.cOut,
+                        activeSelectedDuty?.checkOut,
+                        activeSelectedDuty?.bookingRef?.travelEndDate,
+                        activeDuties.find(d => isMeaningfulDateVal(d?.bookingRef?.travelEndDate))?.bookingRef?.travelEndDate,
+                        isPackageView && activeDuties.length > 0 ? activeDuties[activeDuties.length - 1]?.date : null
+                    ].find(isMeaningfulDateVal) || null;
+                    const checkOutSummary = rawCheckOut
+                        ? formatCheckOutLabel(rawCheckOut, activeSelectedDuty?.date || selectedCellData?.dateStr)
+                        : null;
 
                     const headerRightLabel = packageBookingId
                         ? `Booking #${packageBookingId}`

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import axios from '../api/axios';
-import * as XLSX from 'xlsx';
 import {
     Calendar, CalendarIcon, Search, Download, Eye, ArrowUpRight, ArrowDownLeft,
     User as UserIcon, Users, Car, FileText, ChevronLeft, ChevronRight, X,
@@ -440,14 +439,14 @@ const Reports = ({ isSubComponent = false }) => {
     }, [activeTabs]);
     */
 
-    useEffect(() => { if (selectedCompany) fetchReports(); }, [selectedCompany, fromDate, toDate, activeTabs]);
+    useEffect(() => { if (selectedCompany?._id) fetchReports(); }, [selectedCompany?._id, fromDate, toDate]);
 
     const fetchReports = async () => {
         if (!selectedCompany) return;
         if (reportsData.attendance.length === 0) setLoading(true); // Flicker-free background updates
         try {
             const userInfo = JSON.parse(localStorage.getItem('userInfo'));
-            const { data } = await axios.get(`/api/admin/reports/${selectedCompany._id}?from=${fromDate}&to=${toDate}&_t=${Date.now()}`, { headers: { Authorization: `Bearer ${userInfo.token}` } });
+            const { data } = await axios.get(`/api/admin/reports/${selectedCompany._id}?from=${fromDate}&to=${toDate}`, { headers: { Authorization: `Bearer ${userInfo.token}` } });
 
             setReportsData(data);
         } catch (err) { console.error('fetchReports error:', err?.response?.status, err?.response?.config?.url || err.message); }
@@ -567,11 +566,12 @@ const Reports = ({ isSubComponent = false }) => {
     };
 
     /* ── Smart Excel Export ── */
-    const handleDownloadExcel = () => {
+    const handleDownloadExcel = async () => {
         const isLogbookPage = location.pathname.includes('log-book');
         const tabsToExport = isLogbookPage ? ['logbook', ...activeTabs] : activeTabs;
         if (tabsToExport.length === 0) return alert('No report categories selected.');
 
+        const XLSX = await import('xlsx');
         const wb = XLSX.utils.book_new();
         let sheetsAdded = 0;
 

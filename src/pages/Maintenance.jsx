@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import axios from '../api/axios';
 import BankSelector from '../components/common/BankSelector';
-import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -424,7 +423,8 @@ const Maintenance = () => {
         }
     };
 
-    const downloadVendorExcel = () => {
+    const downloadVendorExcel = async () => {
+        const XLSX = await import('xlsx');
         const dataToExport = filteredVendors.map(v => ({
             'Vendor / Garage Name': v.vendorName,
             'Total Billed Amount (₹)': v.totalAmount || 0,
@@ -661,7 +661,7 @@ const Maintenance = () => {
                 if (key === 'partsChanged') {
                     fd.append(key, JSON.stringify(formData[key]));
                 } else if (key === 'nextServiceKm' && (!showNextService || !formData[key])) {
-                    // Skip if hidden or empty
+                    if (editingId) fd.append(key, '');
                 } else {
                     fd.append(key, formData[key]);
                 }
@@ -807,7 +807,8 @@ const Maintenance = () => {
         }
     };
 
-    const downloadExcel = () => {
+    const downloadExcel = async () => {
+        const XLSX = await import('xlsx');
         const dataToExport = filteredRecords.map(r => ({
             'Bill Date': r.billDate ? formatDateIST(r.billDate) : 'N/A',
             'Vehicle': r.vehicle?.carNumber || 'N/A',

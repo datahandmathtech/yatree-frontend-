@@ -73,10 +73,10 @@ export const AuthProvider = ({ children }) => {
             if (storedUser) {
                 const parsed = JSON.parse(storedUser);
                 setUser(parsed);
+                // Render immediately with cached session while syncing latest permissions in background
+                setLoading(false);
                 if (parsed.token) {
                     fetchLatestProfile(parsed.token);
-                } else {
-                    setLoading(false);
                 }
             } else {
                 setLoading(false);

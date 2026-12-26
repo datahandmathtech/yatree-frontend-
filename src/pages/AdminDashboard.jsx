@@ -1067,6 +1067,11 @@ const AdminDashboard = () => {
                                                                 <div className="alert-date" style={{ color: 'rgba(255,255,255,0.6)', fontWeight: '500', fontSize: '12px' }}>
                                                                     {alert.expiryDate ? (
                                                                         <>Exp: <span style={{ color: 'white', fontWeight: '700' }}>{formatDateIST(alert.expiryDate)}</span></>
+                                                                    ) : alert.targetKm ? (
+                                                                        <span style={{ color: 'rgba(255,255,255,0.75)', fontWeight: '600' }}>
+                                                                            Next: <strong style={{ color: 'white' }}>{Number(alert.targetKm).toLocaleString('en-IN')} KM</strong>
+                                                                            {alert.currentKm ? ` · Cur: ${Number(alert.currentKm).toLocaleString('en-IN')} KM` : ''}
+                                                                        </span>
                                                                     ) : (
                                                                         <span style={{ color: 'rgba(255,255,255,0.7)', fontWeight: '600' }}>Odometer Check</span>
                                                                     )}

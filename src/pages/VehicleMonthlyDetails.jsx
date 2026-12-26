@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import axios from '../api/axios';
-import * as XLSX from 'xlsx';
 import {
     Calendar,
     Car,
@@ -197,7 +196,8 @@ const VehicleMonthlyDetails = () => {
     const totalFleetNetProfit = totalFleetEarnings - grandTotalExpense;
     const fleetNetMargin = totalFleetEarnings > 0 ? Number(((totalFleetNetProfit / totalFleetEarnings) * 100).toFixed(1)) : 0;
 
-    const downloadExcel = () => {
+    const downloadExcel = async () => {
+        const XLSX = await import('xlsx');
         const exportData = processedData.map(v => ({
             'Vehicle Number': v.carNumber,
             'Model': v.model,

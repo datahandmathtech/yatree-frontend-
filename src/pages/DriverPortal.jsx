@@ -31,7 +31,6 @@ import {
     FileText
 } from 'lucide-react';
 import DutySlipModal from '../components/common/DutySlipModal';
-import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { useLanguage } from '../context/LanguageContext';

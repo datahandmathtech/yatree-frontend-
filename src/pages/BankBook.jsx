@@ -9,7 +9,8 @@ import {
 import axios from '../api/axios';
 import { useCompany } from '../context/CompanyContext';
 import ImageUploader from '../components/common/ImageUploader';
-import { todayIST, formatDateIST } from '../utils/istUtils';
+import ClientLedgerDrawer from '../components/common/ClientLedgerDrawer';
+import { todayIST, formatDateIST, toISTDateString } from '../utils/istUtils';
 import SEO from '../components/SEO';
 
 const MONTH_NAMES = [
@@ -149,6 +150,8 @@ const BankBook = ({ initialTab = 'bank' }) => {
     const [guestOptions, setGuestOptions] = useState([]);
     const [guestSearchQuery, setGuestSearchQuery] = useState('');
     const [showGuestDropdown, setShowGuestDropdown] = useState(false);
+    const [ledgerBooking, setLedgerBooking] = useState(null);
+    const [openingLedgerTxId, setOpeningLedgerTxId] = useState(null);
 
     const [showAddTxModal, setShowAddTxModal] = useState(false);
     const [txFormData, setTxFormData] = useState({
@@ -186,6 +189,13 @@ const BankBook = ({ initialTab = 'bank' }) => {
     const [cashStats, setCashStats] = useState({ totalIn: 0, totalOut: 0, periodBalance: 0, currentBalance: 0 });
     const [cashLoading, setCashLoading] = useState(true);
     const [cashCategoryFilter, setCashCategoryFilter] = useState('All');
+    const [cashPartyFilter, setCashPartyFilter] = useState('All');
+    const [cashMinAmount, setCashMinAmount] = useState('');
+    const [cashMaxAmount, setCashMaxAmount] = useState('');
+    const [dbCashCategories, setDbCashCategories] = useState([]);
+    const [addingCustomCategoryFor, setAddingCustomCategoryFor] = useState(null);
+    const [newCustomCategoryName, setNewCustomCategoryName] = useState('');
+    const [savingCategory, setSavingCategory] = useState(false);
 
     // Cash Modals
     const [showDepositModal, setShowDepositModal] = useState(false);
@@ -262,7 +272,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
         if (!selectedCompany?._id) return;
         try {
             const [bkgRes, clientRes] = await Promise.all([
-                axios.get(`/api/bookings/${selectedCompany._id}`).catch(() => ({ data: [] })),
+                axios.get(`/api/bookings/company/${selectedCompany._id}?compact=true`).catch(() => ({ data: [] })),
                 axios.get(`/api/clients/${selectedCompany._id}`).catch(() => ({ data: [] }))
             ]);
             const bookingsData = Array.isArray(bkgRes.data) ? bkgRes.data : [];
@@ -370,6 +380,10 @@ const BankBook = ({ initialTab = 'bank' }) => {
             const params = [];
             if (cashPeriodType === 'daily') {
                 params.push(`date=${filterDate}`);
+            } else if (cashPeriodType === 'range') {
+                params.push(`startDate=${rangeStartDate}&endDate=${rangeEndDate}`);
+            } else if (cashPeriodType === 'all') {
+                params.push(`all=true`);
             } else {
                 params.push(`month=${filterMonth}&year=${filterYear}`);
             }
@@ -385,6 +399,9 @@ const BankBook = ({ initialTab = 'bank' }) => {
 
             const { data } = await axios.get(url);
             setCashTransactions(data.transactions || []);
+            if (Array.isArray(data.availableCategories)) {
+                setDbCashCategories(data.availableCategories);
+            }
             setCashStats(data.stats || { openingBalance: 0, totalIn: 0, totalOut: 0, periodBalance: 0, closingBalance: 0, currentBalance: 0 });
         } catch (err) {
             console.error('Error fetching cash transactions:', err);
@@ -393,12 +410,31 @@ const BankBook = ({ initialTab = 'bank' }) => {
         }
     };
 
-    // Helper to get IST date string YYYY-MM-DD
-    const toISTDateString = (d) => {
-        if (!d) return '';
-        const dt = d instanceof Date ? d : new Date(d);
-        return new Date(dt.getTime() + 5.5 * 60 * 60 * 1000).toISOString().split('T')[0];
-    };
+    const allCashCategories = useMemo(() => {
+        const seen = new Map();
+        const addCat = (c) => {
+            const clean = String(c || '').trim();
+            if (!clean || clean.toLowerCase() === 'all') return;
+            const k = clean.toLowerCase();
+            if (!seen.has(k)) seen.set(k, clean);
+        };
+        CASH_CATEGORIES.forEach(addCat);
+        dbCashCategories.forEach(addCat);
+        return Array.from(seen.values());
+    }, [dbCashCategories]);
+
+    const cashPartyOptions = useMemo(() => {
+        const seen = new Map();
+        cashTransactions.forEach(tx => {
+            [tx.vendorName, tx.guestName, tx.driverName, tx.driverRef?.name].forEach(raw => {
+                const clean = String(raw || '').trim();
+                if (!clean) return;
+                const k = clean.toLowerCase();
+                if (!seen.has(k)) seen.set(k, clean);
+            });
+        });
+        return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+    }, [cashTransactions]);
 
     // Calculate running balance for each cash transaction based on chronological order (oldest to newest)
     const cashBalanceMap = useMemo(() => {
@@ -436,6 +472,79 @@ const BankBook = ({ initialTab = 'bank' }) => {
             return cb - ca;
         });
     }, [cashTransactions]);
+
+    const displayedCashTransactions = useMemo(() => {
+        const minAmt = cashMinAmount !== '' ? Number(cashMinAmount) : null;
+        const maxAmt = cashMaxAmount !== '' ? Number(cashMaxAmount) : null;
+        return sortedCashTransactions.filter(tx => {
+            if (typeFilter !== 'ALL' && tx.type !== typeFilter) return false;
+            if (cashPartyFilter && cashPartyFilter !== 'All') {
+                if (cashPartyFilter === '__GUESTS__') {
+                    if (!tx.guestName && !tx.bookingRef && !tx.clientRef) return false;
+                } else if (cashPartyFilter === '__DRIVERS__') {
+                    if (!tx.driverName && !tx.driverRef) return false;
+                } else if (cashPartyFilter === '__VENDORS__') {
+                    if (!tx.vendorName) return false;
+                } else {
+                    const target = cashPartyFilter.toLowerCase();
+                    const names = [tx.vendorName, tx.guestName, tx.driverName, tx.driverRef?.name]
+                        .map(n => String(n || '').trim().toLowerCase());
+                    if (!names.includes(target)) return false;
+                }
+            }
+            const amt = Number(tx.amount) || 0;
+            if (minAmt !== null && Number.isFinite(minAmt) && amt < minAmt) return false;
+            if (maxAmt !== null && Number.isFinite(maxAmt) && amt > maxAmt) return false;
+            return true;
+        });
+    }, [sortedCashTransactions, typeFilter, cashPartyFilter, cashMinAmount, cashMaxAmount]);
+
+    const hasActiveCashFilters = Boolean(
+        typeFilter !== 'ALL' ||
+        cashCategoryFilter !== 'All' ||
+        cashPartyFilter !== 'All' ||
+        cashMinAmount !== '' ||
+        cashMaxAmount !== '' ||
+        searchTerm.trim()
+    );
+
+    const resetCashFilters = () => {
+        setTypeFilter('ALL');
+        setCashCategoryFilter('All');
+        setCashPartyFilter('All');
+        setCashMinAmount('');
+        setCashMaxAmount('');
+        setSearchTerm('');
+    };
+
+    const cashPeriodLabel = cashPeriodType === 'daily'
+        ? formatDateIST(filterDate)
+        : cashPeriodType === 'range'
+        ? `${formatDateIST(rangeStartDate)} to ${formatDateIST(rangeEndDate)}`
+        : cashPeriodType === 'all'
+        ? 'All Time'
+        : `${MONTH_NAMES[filterMonth - 1]} ${filterYear}`;
+
+    const handleCreateCashCategory = async (onSelectVal) => {
+        const clean = String(newCustomCategoryName || '').trim();
+        if (!clean || !selectedCompany?._id) return;
+        setSavingCategory(true);
+        try {
+            const { data } = await axios.post('/api/cash/categories', {
+                company: selectedCompany._id,
+                category: clean
+            });
+            const updatedList = Array.isArray(data?.customCashCategories) ? data.customCashCategories : [clean];
+            setDbCashCategories(prev => [...new Set([...prev, ...updatedList, clean])]);
+            onSelectVal(clean);
+            setNewCustomCategoryName('');
+            setAddingCustomCategoryFor(null);
+        } catch (err) {
+            alert(err?.response?.data?.message || 'Failed to save custom category');
+        } finally {
+            setSavingCategory(false);
+        }
+    };
 
     // Sorted Bank Transactions for display: Newest calendar date first, and within same day newest createdAt on TOP
     const sortedBankTransactions = useMemo(() => {
@@ -946,6 +1055,163 @@ const BankBook = ({ initialTab = 'bank' }) => {
         return rawDesc || '-';
     };
 
+    const isClientAccountTx = (tx) => {
+        if (!tx) return false;
+        const cat = String(tx.category || '').toLowerCase();
+        const desc = String(tx.description || '').toLowerCase();
+        const src = String(tx.sourceType || '').toLowerCase();
+        if (/delete by system/i.test(desc) || tx.isDeletedBySystem) return false;
+        if (tx.bookingRef || tx.leadRef || tx.clientRef) return true;
+        if (['booking', 'lead', 'client'].includes(src)) return true;
+        if (/booking\s*(advance|payment)|client\s*payment|advance\s*payment|guest\s*cash/i.test(cat)) return true;
+        if (tx.guestName && !/driver|fuel|fastag|maintenance|border|parking|salary/i.test(cat)) return true;
+        if (/^(?:advance|payment)\s+received\s*[-–:]/i.test(desc)) return true;
+        return false;
+    };
+
+    const resolveGuestNameFromTx = (tx) => {
+        const raw =
+            tx?.bookingRef?.clientName ||
+            tx?.leadRef?.clientName ||
+            tx?.clientRef?.name ||
+            tx?.guestName ||
+            formatParticulars(tx);
+        return String(raw || '').trim().replace(/^(Mr\.?|Mrs\.?|Ms\.?)\s*/i, '').trim();
+    };
+
+    const handleOpenClientLedger = async (tx) => {
+        if (!tx || !selectedCompany?._id) return;
+        const txKey = String(tx._id || `${tx.date}_${tx.amount}`);
+        setOpeningLedgerTxId(txKey);
+        try {
+            const directBookingId = typeof tx.bookingRef === 'object' ? tx.bookingRef?._id : tx.bookingRef;
+            if (directBookingId) {
+                try {
+                    const { data } = await axios.get(`/api/bookings/single/${directBookingId}`);
+                    if (data?._id) {
+                        setLedgerBooking(data);
+                        return;
+                    }
+                } catch (err) {
+                    console.warn('Direct booking lookup failed, falling back to search:', err);
+                }
+            }
+
+            const targetLeadId = typeof tx.leadRef === 'object' ? tx.leadRef?._id : tx.leadRef;
+            const targetClientId = typeof tx.clientRef === 'object' ? tx.clientRef?._id : tx.clientRef;
+            const normName = resolveGuestNameFromTx(tx).toLowerCase();
+
+            const { data: allBookings } = await axios.get(`/api/bookings/${selectedCompany._id}`).catch(() => ({ data: [] }));
+            const bookingsList = Array.isArray(allBookings) ? allBookings : [];
+            const activeFirst = [
+                ...bookingsList.filter(b => b.bookingStatus !== 'Cancelled' && b.status !== 'Cancelled'),
+                ...bookingsList.filter(b => b.bookingStatus === 'Cancelled' || b.status === 'Cancelled')
+            ];
+
+            let matched = null;
+            if (targetLeadId) {
+                matched = activeFirst.find(b => String(typeof b.lead === 'object' ? b.lead?._id : b.lead || '') === String(targetLeadId));
+            }
+            if (!matched && targetClientId) {
+                matched = activeFirst.find(b => String(typeof b.client === 'object' ? b.client?._id : b.client || '') === String(targetClientId));
+            }
+            if (!matched && normName) {
+                const nameMatches = activeFirst.filter(b => {
+                    const bn = String(b.clientName || b.guestName || '').trim().replace(/^(Mr\.?|Mrs\.?|Ms\.?)\s*/i, '').trim().toLowerCase();
+                    return bn === normName || (normName.length >= 4 && bn.includes(normName));
+                });
+                if (nameMatches.length === 1) {
+                    matched = nameMatches[0];
+                } else if (nameMatches.length > 1) {
+                    const txTime = new Date(tx.date || Date.now()).getTime();
+                    matched = [...nameMatches].sort((a, b) => {
+                        const ta = new Date(a.travelStartDate || a.createdAt || 0).getTime();
+                        const tb = new Date(b.travelStartDate || b.createdAt || 0).getTime();
+                        return Math.abs(ta - txTime) - Math.abs(tb - txTime);
+                    })[0];
+                }
+            }
+
+            if (matched?._id) {
+                const { data: fullBooking } = await axios.get(`/api/bookings/single/${matched._id}`).catch(() => ({ data: matched }));
+                setLedgerBooking(fullBooking || matched);
+                return;
+            }
+
+            // Fallback: open ledger for standalone client / unconverted lead if resolvable
+            let fallbackClientId = targetClientId || null;
+            let fallbackName = resolveGuestNameFromTx(tx) || 'Client';
+            let fallbackMobile = tx?.clientRef?.mobile || tx?.leadRef?.mobileNumber || '';
+            if (!fallbackClientId) {
+                const matchedOpt = guestOptions.find(g =>
+                    (targetClientId && String(g.clientId) === String(targetClientId)) ||
+                    (normName && String(g.guestName || '').trim().replace(/^(Mr\.?|Mrs\.?|Ms\.?)\s*/i, '').trim().toLowerCase() === normName)
+                );
+                if (matchedOpt) {
+                    fallbackClientId = matchedOpt.clientId || null;
+                    fallbackMobile = fallbackMobile || matchedOpt.mobile || '';
+                }
+            }
+
+            if (fallbackClientId || targetLeadId) {
+                setLedgerBooking({
+                    _id: targetLeadId || fallbackClientId || tx._id,
+                    client: fallbackClientId,
+                    lead: targetLeadId || null,
+                    clientName: fallbackName,
+                    mobileNumber: fallbackMobile || '-',
+                    travelStartDate: tx?.leadRef?.travelStartDate || tx.date,
+                    travelEndDate: tx?.leadRef?.travelEndDate || tx.date,
+                    totalAmount: Number(tx?.leadRef?.estimatedAmount || tx?.amount || 0),
+                    advancePaid: Number(tx?.amount || 0),
+                    balanceDue: Math.max(0, Number(tx?.leadRef?.estimatedAmount || tx?.amount || 0) - Number(tx?.amount || 0)),
+                    vehicleType: tx?.leadRef?.vehicleType || 'Standard Vehicle'
+                });
+                return;
+            }
+
+            alert('Is entry ke liye Client booking ya ledger record nahi mila.');
+        } catch (err) {
+            console.error('Error opening client ledger from Bank/Cash Book:', err);
+            alert('Client ledger load karne me error aayi.');
+        } finally {
+            setOpeningLedgerTxId(null);
+        }
+    };
+
+    const renderClientAccountButton = (tx) => {
+        if (!isClientAccountTx(tx)) return null;
+        const txKey = String(tx._id || `${tx.date}_${tx.amount}`);
+        const isLoadingBtn = openingLedgerTxId === txKey;
+        return (
+            <div style={{ marginTop: '6px' }}>
+                <button
+                    type="button"
+                    onClick={() => handleOpenClientLedger(tx)}
+                    disabled={isLoadingBtn}
+                    style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '3px 9px',
+                        borderRadius: '6px',
+                        background: 'rgba(59, 130, 246, 0.14)',
+                        border: '1px solid rgba(59, 130, 246, 0.35)',
+                        color: '#60a5fa',
+                        fontSize: '11px',
+                        fontWeight: '800',
+                        cursor: isLoadingBtn ? 'wait' : 'pointer',
+                        transition: 'all 0.15s ease'
+                    }}
+                    title="Open Client Ledger & Payment Statement"
+                >
+                    <FileText size={11} />
+                    <span>{isLoadingBtn ? 'Opening...' : 'Accounts'}</span>
+                </button>
+            </div>
+        );
+    };
+
     const openEditCashModal = (tx) => {
         setEditingCashTx(tx);
         const gName = tx.guestName || (tx.client?.name) || (tx.bookingRef?.clientName) || '';
@@ -1028,6 +1294,95 @@ const BankBook = ({ initialTab = 'bank' }) => {
         ...darkInputStyle,
         cursor: 'pointer',
         colorScheme: 'dark'
+    };
+
+    const renderCashCategoryField = (currentVal, onSelectVal, modeKey) => {
+        const options = currentVal && !allCashCategories.some(c => c.toLowerCase() === String(currentVal).toLowerCase())
+            ? [currentVal, ...allCashCategories]
+            : allCashCategories;
+        const isAdding = addingCustomCategoryFor === modeKey;
+
+        return (
+            <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                    <label style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '600' }}>Category</label>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setAddingCustomCategoryFor(isAdding ? null : modeKey);
+                            setNewCustomCategoryName('');
+                        }}
+                        style={{
+                            background: 'rgba(16, 185, 129, 0.14)',
+                            border: '1px solid rgba(16, 185, 129, 0.35)',
+                            color: '#10b981',
+                            fontSize: '10.5px',
+                            fontWeight: '800',
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            cursor: 'pointer'
+                        }}
+                    >
+                        {isAdding ? '✕ Close' : '+ Add Category'}
+                    </button>
+                </div>
+                <select
+                    value={currentVal}
+                    onChange={e => {
+                        if (e.target.value === '__ADD_NEW__') {
+                            setAddingCustomCategoryFor(modeKey);
+                            setNewCustomCategoryName('');
+                        } else {
+                            onSelectVal(e.target.value);
+                        }
+                    }}
+                    style={darkInputStyle}
+                >
+                    {options.map(cat => (
+                        <option key={cat} value={cat} style={{ background: '#090f1d' }}>{cat}</option>
+                    ))}
+                    <option value="__ADD_NEW__" style={{ background: '#090f1d', color: '#10b981', fontWeight: '800' }}>
+                        + Add New Category...
+                    </option>
+                </select>
+                {isAdding && (
+                    <div style={{ display: 'flex', gap: '6px', marginTop: '6px', alignItems: 'center' }}>
+                        <input
+                            type="text"
+                            placeholder="New category name..."
+                            value={newCustomCategoryName}
+                            onChange={e => setNewCustomCategoryName(e.target.value)}
+                            onKeyDown={e => {
+                                if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleCreateCashCategory(onSelectVal);
+                                }
+                            }}
+                            style={{ ...darkInputStyle, padding: '7px 10px', fontSize: '12px', borderColor: 'rgba(16, 185, 129, 0.5)' }}
+                            autoFocus
+                        />
+                        <button
+                            type="button"
+                            disabled={savingCategory || !newCustomCategoryName.trim()}
+                            onClick={() => handleCreateCashCategory(onSelectVal)}
+                            style={{
+                                padding: '8px 12px',
+                                background: '#10b981',
+                                color: '#000',
+                                border: 'none',
+                                borderRadius: '8px',
+                                fontWeight: '800',
+                                fontSize: '11.5px',
+                                cursor: savingCategory || !newCustomCategoryName.trim() ? 'not-allowed' : 'pointer',
+                                whiteSpace: 'nowrap'
+                            }}
+                        >
+                            {savingCategory ? '...' : 'Add'}
+                        </button>
+                    </div>
+                )}
+            </div>
+        );
     };
 
     const selectedDepositBank = bankAccounts.find(b => b._id === depositFormData.bankAccountId) || bankAccounts[0];
@@ -1516,6 +1871,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                                     <div style={{ fontWeight: '700', color: '#fff', fontSize: '14px' }}>
                                                         {formatParticulars(tx)}
                                                     </div>
+                                                    {renderClientAccountButton(tx)}
                                                 </td>
                                                 <td style={{ padding: '16px 20px', fontSize: '12px', color: 'rgba(255,255,255,0.7)' }}>
                                                     <div style={{ fontWeight: '600', color: '#e2e8f0' }}>{tx.category || 'General'}</div>
@@ -1733,6 +2089,8 @@ const BankBook = ({ initialTab = 'bank' }) => {
                             <button
                                 type="button"
                                 onClick={() => {
+                                    setAddingCustomCategoryFor(null);
+                                    setNewCustomCategoryName('');
                                     setCashFormData({
                                         type: 'IN',
                                         amount: '',
@@ -1740,8 +2098,11 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                         date: todayIST(),
                                         reference: '',
                                         description: '',
+                                        vendorName: '',
                                         guestName: '',
-                                        driverName: ''
+                                        driverName: '',
+                                        bookingRef: '',
+                                        clientId: ''
                                     });
                                     setShowAddCashModal(true);
                                 }}
@@ -1779,7 +2140,13 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                 ₹{(cashStats.openingBalance || 0).toLocaleString('en-IN')}
                             </div>
                             <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)', marginTop: '4px' }}>
-                                {cashPeriodType === 'monthly' ? `Prior to 01/${String(filterMonth).padStart(2, '0')}/${filterYear}` : `Prior to ${formatDateIST(filterDate)}`}
+                                {cashPeriodType === 'monthly'
+                                    ? `Prior to 01/${String(filterMonth).padStart(2, '0')}/${filterYear}`
+                                    : cashPeriodType === 'range'
+                                    ? `Prior to ${formatDateIST(rangeStartDate)}`
+                                    : cashPeriodType === 'all'
+                                    ? 'Cumulative All Time'
+                                    : `Prior to ${formatDateIST(filterDate)}`}
                             </div>
                         </div>
 
@@ -1795,7 +2162,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                 +₹{(cashStats.totalIn || 0).toLocaleString('en-IN')}
                             </div>
                             <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)', marginTop: '4px' }}>
-                                Received In • {cashPeriodType === 'monthly' ? `${MONTH_NAMES[filterMonth - 1]} ${filterYear}` : formatDateIST(filterDate)}
+                                Received In • {cashPeriodLabel}
                             </div>
                         </div>
 
@@ -1811,7 +2178,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                 -₹{(cashStats.totalOut || 0).toLocaleString('en-IN')}
                             </div>
                             <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)', marginTop: '4px' }}>
-                                Paid Out • {cashPeriodType === 'monthly' ? `${MONTH_NAMES[filterMonth - 1]} ${filterYear}` : formatDateIST(filterDate)}
+                                Paid Out • {cashPeriodLabel}
                             </div>
                         </div>
 
@@ -1835,50 +2202,62 @@ const BankBook = ({ initialTab = 'bank' }) => {
                     {/* Controls Bar: Mode Switcher (Full Month vs 1-Day), Period Navigator, Type Filter, Category & Search */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '20px' }}>
                         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-                            {/* Mode Toggle: Full Month vs 1-Day Daily */}
-                            <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.04)', padding: '4px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                                <button
-                                    type="button"
-                                    onClick={() => setCashPeriodType('monthly')}
-                                    style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '6px',
-                                        padding: '7px 14px',
-                                        borderRadius: '8px',
-                                        background: cashPeriodType === 'monthly' ? '#10b981' : 'transparent',
-                                        color: cashPeriodType === 'monthly' ? '#000' : 'rgba(255,255,255,0.7)',
-                                        border: 'none',
-                                        fontSize: '12px',
-                                        fontWeight: '800',
-                                        cursor: 'pointer'
-                                    }}
-                                >
-                                    <Calendar size={14} /> Full Month
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setCashPeriodType('daily')}
-                                    style={{
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '6px',
-                                        padding: '7px 14px',
-                                        borderRadius: '8px',
-                                        background: cashPeriodType === 'daily' ? '#10b981' : 'transparent',
-                                        color: cashPeriodType === 'daily' ? '#000' : 'rgba(255,255,255,0.7)',
-                                        border: 'none',
-                                        fontSize: '12px',
-                                        fontWeight: '800',
-                                        cursor: 'pointer'
-                                    }}
-                                >
-                                    <Calendar size={14} /> 1-Day Daily
-                                </button>
+                            {/* Mode Toggle: Full Month | 1-Day Daily | Date Range | All Time */}
+                            <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.04)', padding: '4px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)', flexWrap: 'wrap' }}>
+                                {[
+                                    { id: 'monthly', label: 'Full Month' },
+                                    { id: 'daily', label: '1-Day Daily' },
+                                    { id: 'range', label: 'Date Range' },
+                                    { id: 'all', label: 'All Time' }
+                                ].map(modeOpt => (
+                                    <button
+                                        key={modeOpt.id}
+                                        type="button"
+                                        onClick={() => setCashPeriodType(modeOpt.id)}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            padding: '7px 12px',
+                                            borderRadius: '8px',
+                                            background: cashPeriodType === modeOpt.id ? '#10b981' : 'transparent',
+                                            color: cashPeriodType === modeOpt.id ? '#000' : 'rgba(255,255,255,0.7)',
+                                            border: 'none',
+                                            fontSize: '12px',
+                                            fontWeight: '800',
+                                            cursor: 'pointer'
+                                        }}
+                                    >
+                                        <Calendar size={14} /> {modeOpt.label}
+                                    </button>
+                                ))}
                             </div>
 
-                            {/* Period Navigator: Month/Year selector OR Day selector */}
-                            {cashPeriodType === 'monthly' ? (
+                            {/* Period Navigator */}
+                            {cashPeriodType === 'range' ? (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(255,255,255,0.04)', padding: '4px 10px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }}>
+                                    <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.55)', fontWeight: '700' }}>From</span>
+                                    <input
+                                        type="date"
+                                        value={rangeStartDate}
+                                        onChange={e => setRangeStartDate(e.target.value)}
+                                        onClick={e => e.target.showPicker?.()}
+                                        style={{ padding: '6px 10px', background: 'rgba(0,0,0,0.45)', color: 'white', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.12)', fontWeight: '700', fontSize: '12px', colorScheme: 'dark' }}
+                                    />
+                                    <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.55)', fontWeight: '700' }}>To</span>
+                                    <input
+                                        type="date"
+                                        value={rangeEndDate}
+                                        onChange={e => setRangeEndDate(e.target.value)}
+                                        onClick={e => e.target.showPicker?.()}
+                                        style={{ padding: '6px 10px', background: 'rgba(0,0,0,0.45)', color: 'white', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.12)', fontWeight: '700', fontSize: '12px', colorScheme: 'dark' }}
+                                    />
+                                </div>
+                            ) : cashPeriodType === 'all' ? (
+                                <div style={{ padding: '8px 12px', background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.25)', borderRadius: '10px', fontSize: '12px', color: '#34d399', fontWeight: '700' }}>
+                                    All Cash Entries
+                                </div>
+                            ) : cashPeriodType === 'monthly' ? (
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'rgba(255,255,255,0.04)', padding: '4px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }}>
                                     <button
                                         type="button"
@@ -2085,19 +2464,85 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                 value={cashCategoryFilter}
                                 onChange={e => setCashCategoryFilter(e.target.value)}
                                 style={{
-                                    padding: '8px 14px',
-                                    background: 'rgba(0,0,0,0.3)',
-                                    color: 'white',
+                                    padding: '8px 12px',
+                                    background: 'rgba(0,0,0,0.35)',
+                                    color: cashCategoryFilter !== 'All' ? '#10b981' : 'white',
                                     borderRadius: '10px',
-                                    border: '1px solid rgba(255,255,255,0.1)',
+                                    border: cashCategoryFilter !== 'All' ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(255,255,255,0.1)',
                                     fontSize: '12px',
                                     fontWeight: '700'
                                 }}
                             >
-                                {CASH_CATEGORIES.map(cat => (
+                                <option value="All" style={{ background: '#090f1d' }}>Category: All</option>
+                                {allCashCategories.map(cat => (
                                     <option key={cat} value={cat} style={{ background: '#090f1d' }}>Category: {cat}</option>
                                 ))}
                             </select>
+
+                            {/* Party / Source Filter */}
+                            <select
+                                value={cashPartyFilter}
+                                onChange={e => setCashPartyFilter(e.target.value)}
+                                style={{
+                                    padding: '8px 12px',
+                                    background: 'rgba(0,0,0,0.35)',
+                                    color: cashPartyFilter !== 'All' ? '#38bdf8' : 'white',
+                                    borderRadius: '10px',
+                                    border: cashPartyFilter !== 'All' ? '1px solid rgba(56, 189, 248, 0.45)' : '1px solid rgba(255,255,255,0.1)',
+                                    fontSize: '12px',
+                                    fontWeight: '700',
+                                    maxWidth: '210px'
+                                }}
+                            >
+                                <option value="All" style={{ background: '#090f1d' }}>Party / Source: All</option>
+                                <option value="__GUESTS__" style={{ background: '#090f1d', color: '#38bdf8' }}>Guests Only</option>
+                                <option value="__DRIVERS__" style={{ background: '#090f1d', color: '#4ade80' }}>Drivers Only</option>
+                                <option value="__VENDORS__" style={{ background: '#090f1d', color: '#fbbf24' }}>Vendors Only</option>
+                                {cashPartyOptions.map(p => (
+                                    <option key={p} value={p} style={{ background: '#090f1d' }}>{p}</option>
+                                ))}
+                            </select>
+
+                            {/* Amount Min / Max Filter */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'rgba(255,255,255,0.04)', padding: '3px 8px', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.1)' }}>
+                                <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.45)', fontWeight: '700' }}>₹</span>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    placeholder="Min"
+                                    value={cashMinAmount}
+                                    onChange={e => setCashMinAmount(e.target.value)}
+                                    style={{ width: '68px', background: 'transparent', border: 'none', color: 'white', padding: '5px 4px', outline: 'none', fontSize: '12px', fontWeight: '700' }}
+                                />
+                                <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.35)' }}>–</span>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    placeholder="Max"
+                                    value={cashMaxAmount}
+                                    onChange={e => setCashMaxAmount(e.target.value)}
+                                    style={{ width: '68px', background: 'transparent', border: 'none', color: 'white', padding: '5px 4px', outline: 'none', fontSize: '12px', fontWeight: '700' }}
+                                />
+                            </div>
+
+                            {hasActiveCashFilters && (
+                                <button
+                                    type="button"
+                                    onClick={resetCashFilters}
+                                    style={{
+                                        padding: '7px 12px',
+                                        borderRadius: '10px',
+                                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                                        background: 'rgba(239, 68, 68, 0.12)',
+                                        color: '#f87171',
+                                        fontSize: '11.5px',
+                                        fontWeight: '800',
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    ✕ Clear Filters
+                                </button>
+                            )}
                         </div>
 
                         {/* Search */}
@@ -2143,7 +2588,32 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                             </select>
                                         </div>
                                     </th>
-                                    <th style={{ padding: '16px 20px', fontSize: '11px', color: 'rgba(255,255,255,0.5)', fontWeight: '700', textTransform: 'uppercase' }}>Category</th>
+                                    <th style={{ padding: '12px 20px', fontSize: '11px', color: 'rgba(255,255,255,0.5)', fontWeight: '700', textTransform: 'uppercase' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <span>Category</span>
+                                            <select
+                                                value={cashCategoryFilter}
+                                                onChange={e => setCashCategoryFilter(e.target.value)}
+                                                style={{
+                                                    background: '#0f172a',
+                                                    color: cashCategoryFilter !== 'All' ? '#10b981' : '#fff',
+                                                    border: '1px solid rgba(255,255,255,0.15)',
+                                                    borderRadius: '6px',
+                                                    padding: '2px 6px',
+                                                    fontSize: '10.5px',
+                                                    fontWeight: '800',
+                                                    cursor: 'pointer',
+                                                    outline: 'none',
+                                                    maxWidth: '130px'
+                                                }}
+                                            >
+                                                <option value="All">All</option>
+                                                {allCashCategories.map(cat => (
+                                                    <option key={cat} value={cat}>{cat}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </th>
                                     <th style={{ padding: '16px 20px', fontSize: '11px', color: 'rgba(255,255,255,0.5)', fontWeight: '700', textTransform: 'uppercase' }}>Particulars / Description</th>
                                     <th style={{ padding: '16px 20px', fontSize: '11px', color: 'rgba(255,255,255,0.5)', fontWeight: '700', textTransform: 'uppercase' }}>Voucher / Slip Ref</th>
                                     <th style={{ padding: '16px 20px', fontSize: '11px', color: 'rgba(255,255,255,0.5)', fontWeight: '700', textTransform: 'uppercase', textAlign: 'center' }}>Receipt</th>
@@ -2160,14 +2630,14 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                             Loading cash entries...
                                         </td>
                                     </tr>
-                                ) : sortedCashTransactions.filter(tx => typeFilter === 'ALL' ? true : tx.type === typeFilter).length === 0 ? (
+                                ) : displayedCashTransactions.length === 0 ? (
                                     <tr>
                                         <td colSpan="10" style={{ padding: '50px', textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontSize: '14px' }}>
-                                            No cash transactions recorded for this filter. Click "+ Record Cash Entry" or "Deposit Cash to Bank" to log cash movement.
+                                            No cash transactions match these filters. Try adjusting or clearing your filters.
                                         </td>
                                     </tr>
                                 ) : (
-                                    sortedCashTransactions.filter(tx => typeFilter === 'ALL' ? true : tx.type === typeFilter).map(tx => {
+                                    displayedCashTransactions.map(tx => {
                                         const isIn = tx.type === 'IN';
                                         const rowBalance = cashBalanceMap.get(String(tx._id));
                                         return (
@@ -2236,6 +2706,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                                     <div style={{ fontWeight: '800', color: '#fff', fontSize: '14px' }}>
                                                         {formatParticulars(tx)}
                                                     </div>
+                                                    {renderClientAccountButton(tx)}
                                                     {tx.bankAccount && (
                                                         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap' }}>
                                                             <span style={{ fontSize: '11px', background: 'rgba(56, 189, 248, 0.1)', color: '#38bdf8', padding: '2px 6px', borderRadius: '4px' }}>
@@ -2337,25 +2808,39 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                     })
                                 )}
                             </tbody>
-                            {cashTransactions.length > 0 && (
-                                <tfoot style={{ background: 'rgba(255,255,255,0.03)', borderTop: '2px solid rgba(255,255,255,0.1)' }}>
-                                    <tr>
-                                        <td colSpan="6" style={{ padding: '14px 20px', fontSize: '12px', fontWeight: '800', color: 'rgba(255,255,255,0.7)', textTransform: 'uppercase' }}>
-                                            Total & Period Summary ({cashPeriodType === 'monthly' ? `${MONTH_NAMES[filterMonth - 1]} ${filterYear}` : formatDateIST(filterDate)})
-                                        </td>
-                                        <td style={{ padding: '14px 20px', fontSize: '14px', fontWeight: '900', color: '#10b981', textAlign: 'right' }}>
-                                            +₹{(cashStats.totalIn || 0).toLocaleString('en-IN')}
-                                        </td>
-                                        <td style={{ padding: '14px 20px', fontSize: '14px', fontWeight: '900', color: '#f87171', textAlign: 'right' }}>
-                                            -₹{(cashStats.totalOut || 0).toLocaleString('en-IN')}
-                                        </td>
-                                        <td style={{ padding: '14px 20px', fontSize: '14px', fontWeight: '900', color: (cashStats.closingBalance ?? ((cashStats.openingBalance || 0) + (cashStats.totalIn || 0) - (cashStats.totalOut || 0))) >= 0 ? '#38bdf8' : '#f87171', textAlign: 'right' }}>
-                                            ₹{(cashStats.closingBalance ?? ((cashStats.openingBalance || 0) + (cashStats.totalIn || 0) - (cashStats.totalOut || 0))).toLocaleString('en-IN')}
-                                        </td>
-                                        <td></td>
-                                    </tr>
-                                </tfoot>
-                            )}
+                            {displayedCashTransactions.length > 0 && (() => {
+                                const useFilteredTotals = hasActiveCashFilters;
+                                const sumIn = useFilteredTotals
+                                    ? displayedCashTransactions.filter(t => t.type === 'IN').reduce((s, t) => s + (Number(t.amount) || 0), 0)
+                                    : (cashStats.totalIn || 0);
+                                const sumOut = useFilteredTotals
+                                    ? displayedCashTransactions.filter(t => t.type === 'OUT').reduce((s, t) => s + (Number(t.amount) || 0), 0)
+                                    : (cashStats.totalOut || 0);
+                                const netOrClosing = useFilteredTotals
+                                    ? (sumIn - sumOut)
+                                    : (cashStats.closingBalance ?? ((cashStats.openingBalance || 0) + sumIn - sumOut));
+                                return (
+                                    <tfoot style={{ background: 'rgba(255,255,255,0.03)', borderTop: '2px solid rgba(255,255,255,0.1)' }}>
+                                        <tr>
+                                            <td colSpan="6" style={{ padding: '14px 20px', fontSize: '12px', fontWeight: '800', color: 'rgba(255,255,255,0.7)', textTransform: 'uppercase' }}>
+                                                {useFilteredTotals
+                                                    ? `Filtered Summary (${displayedCashTransactions.length} entries · ${cashPeriodLabel})`
+                                                    : `Total & Period Summary (${cashPeriodLabel})`}
+                                            </td>
+                                            <td style={{ padding: '14px 20px', fontSize: '14px', fontWeight: '900', color: '#10b981', textAlign: 'right' }}>
+                                                +₹{sumIn.toLocaleString('en-IN')}
+                                            </td>
+                                            <td style={{ padding: '14px 20px', fontSize: '14px', fontWeight: '900', color: '#f87171', textAlign: 'right' }}>
+                                                -₹{sumOut.toLocaleString('en-IN')}
+                                            </td>
+                                            <td style={{ padding: '14px 20px', fontSize: '14px', fontWeight: '900', color: netOrClosing >= 0 ? '#38bdf8' : '#f87171', textAlign: 'right' }}>
+                                                {useFilteredTotals ? `Net: ` : ''}₹{netOrClosing.toLocaleString('en-IN')}
+                                            </td>
+                                            <td></td>
+                                        </tr>
+                                    </tfoot>
+                                );
+                            })()}
                         </table>
                     </div>
                 </div>
@@ -3004,24 +3489,11 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                 </div>
 
                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                    <div>
-                                        <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Category</label>
-                                        <select
-                                            value={cashFormData.category}
-                                            onChange={e => setCashFormData({ ...cashFormData, category: e.target.value })}
-                                            style={darkInputStyle}
-                                        >
-                                            <option value="General Cash" style={{ background: '#090f1d' }}>General Cash</option>
-                                            <option value="Guest Cash Collection" style={{ background: '#090f1d' }}>Guest Cash Collection</option>
-                                            <option value="Advance Payment" style={{ background: '#090f1d' }}>Advance Payment</option>
-                                            <option value="Driver Cash Settlement" style={{ background: '#090f1d' }}>Driver Cash Settlement</option>
-                                            <option value="Driver Advance" style={{ background: '#090f1d' }}>Driver Advance</option>
-                                            <option value="Fuel / Vehicle Utility" style={{ background: '#090f1d' }}>Fuel / Utility Expense</option>
-                                            <option value="Office Expense" style={{ background: '#090f1d' }}>Office Expense</option>
-                                            <option value="Staff Salary Cash" style={{ background: '#090f1d' }}>Staff Salary Cash</option>
-                                            <option value="Other Expense" style={{ background: '#090f1d' }}>Other Expense</option>
-                                        </select>
-                                    </div>
+                                    {renderCashCategoryField(
+                                        cashFormData.category,
+                                        (val) => setCashFormData({ ...cashFormData, category: val }),
+                                        'add'
+                                    )}
                                     <div>
                                         <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Date *</label>
                                         <input
@@ -3034,167 +3506,6 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                             required
                                         />
                                     </div>
-                                </div>
-
-                                {/* Guest / Client Ledger Selector (Search by Guest Name) */}
-                                <div style={{ position: 'relative' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                                        <label style={{ fontSize: '11px', color: '#38bdf8', fontWeight: '700' }}>
-                                            👤 Guest / Client Ledger (Search by Guest Name)
-                                        </label>
-                                        {(cashFormData.bookingRef || cashFormData.clientId) && (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setCashFormData({ ...cashFormData, guestName: '', bookingRef: '', clientId: '' });
-                                                    setGuestSearchQuery('');
-                                                }}
-                                                style={{ background: 'transparent', border: 'none', color: '#f87171', fontSize: '11px', cursor: 'pointer', fontWeight: '700' }}
-                                            >
-                                                ✕ Clear Ledger Link
-                                            </button>
-                                        )}
-                                    </div>
-                                    <div style={{ position: 'relative' }}>
-                                        <Search size={14} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#38bdf8' }} />
-                                        <input
-                                            type="text"
-                                            placeholder="Search guest name or mobile to link Client Ledger..."
-                                            value={guestSearchQuery}
-                                            onFocus={() => setShowGuestDropdown(true)}
-                                            onChange={e => {
-                                                setGuestSearchQuery(e.target.value);
-                                                setCashFormData({ ...cashFormData, guestName: e.target.value, bookingRef: '', clientId: '' });
-                                                setShowGuestDropdown(true);
-                                            }}
-                                            style={{ ...darkInputStyle, paddingLeft: '34px', borderColor: (cashFormData.bookingRef || cashFormData.clientId) ? 'rgba(16, 185, 129, 0.6)' : 'rgba(56, 189, 248, 0.35)' }}
-                                        />
-                                    </div>
-                                    {(cashFormData.bookingRef || cashFormData.clientId) && (
-                                        <div style={{ marginTop: '4px', fontSize: '11px', color: '#4ade80', fontWeight: '700' }}>
-                                            ✓ Linked to Client Ledger: Mr. {String(cashFormData.guestName || '').replace(/^(Mr\.?\s*|Mrs\.?\s*|Ms\.?\s*)/i, '').trim()} (Auto-syncs balance & payment ledger)
-                                        </div>
-                                    )}
-                                    {showGuestDropdown && (
-                                        <div style={{
-                                            position: 'absolute',
-                                            top: '100%',
-                                            left: 0,
-                                            right: 0,
-                                            marginTop: '4px',
-                                            maxHeight: '210px',
-                                            overflowY: 'auto',
-                                            background: '#090f1d',
-                                            border: '1px solid rgba(56, 189, 248, 0.4)',
-                                            borderRadius: '10px',
-                                            zIndex: 50,
-                                            boxShadow: '0 12px 30px rgba(0,0,0,0.7)'
-                                        }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 12px', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: '10px', color: '#94a3b8' }}>
-                                                <span>SELECT GUEST LEDGER ({guestOptions.length} available)</span>
-                                                <button type="button" onClick={() => setShowGuestDropdown(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '11px' }}>Close ✕</button>
-                                            </div>
-                                            {guestOptions
-                                                .filter(g => {
-                                                    const q = (guestSearchQuery || '').toLowerCase().trim();
-                                                    if (!q) return true;
-                                                    return (g.guestName || '').toLowerCase().includes(q) ||
-                                                        (g.mobile || '').toLowerCase().includes(q) ||
-                                                        (g.tripInfo || '').toLowerCase().includes(q);
-                                                })
-                                                .slice(0, 30)
-                                                .map(g => {
-                                                    const cleanName = String(g.guestName || '').replace(/^(Mr\.?\s*|Mrs\.?\s*|Ms\.?\s*)/i, '').trim();
-                                                    return (
-                                                        <div
-                                                            key={g.id}
-                                                            onClick={() => {
-                                                                setGuestSearchQuery(`Mr. ${cleanName}`);
-                                                                setCashFormData({
-                                                                    ...cashFormData,
-                                                                    guestName: cleanName,
-                                                                    bookingRef: g.bookingId || '',
-                                                                    clientId: g.clientId || '',
-                                                                    category: cashFormData.category === 'General Cash' && cashFormData.type === 'IN' ? 'Advance Payment' : cashFormData.category,
-                                                                    description: cashFormData.description || `Mr. ${cleanName}`
-                                                                });
-                                                                setShowGuestDropdown(false);
-                                                            }}
-                                                            style={{
-                                                                padding: '10px 12px',
-                                                                borderBottom: '1px solid rgba(255,255,255,0.05)',
-                                                                cursor: 'pointer',
-                                                                display: 'flex',
-                                                                justifyContent: 'space-between',
-                                                                alignItems: 'center'
-                                                            }}
-                                                            onMouseEnter={e => e.currentTarget.style.background = 'rgba(56, 189, 248, 0.12)'}
-                                                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-                                                        >
-                                                            <div>
-                                                                <div style={{ fontSize: '13px', fontWeight: '800', color: '#fff' }}>
-                                                                    Mr. {cleanName}
-                                                                </div>
-                                                                <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>
-                                                                    {g.mobile ? `📞 ${g.mobile}` : ''} {g.tripInfo ? `• ${g.tripInfo}` : ''}
-                                                                </div>
-                                                            </div>
-                                                            <div style={{ textAlign: 'right' }}>
-                                                                {g.balanceDue > 0 ? (
-                                                                    <span style={{ fontSize: '11px', fontWeight: '800', color: '#fbbf24', background: 'rgba(251, 191, 36, 0.12)', padding: '2px 7px', borderRadius: '6px' }}>
-                                                                        Due: ₹{Number(g.balanceDue).toLocaleString('en-IN')}
-                                                                    </span>
-                                                                ) : (
-                                                                    <span style={{ fontSize: '10px', color: '#4ade80', fontWeight: '700' }}>Ledger Active</span>
-                                                                )}
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
-                                            {guestOptions.filter(g => {
-                                                const q = (guestSearchQuery || '').toLowerCase().trim();
-                                                if (!q) return true;
-                                                return (g.guestName || '').toLowerCase().includes(q) || (g.mobile || '').toLowerCase().includes(q);
-                                            }).length === 0 && (
-                                                <div style={{ padding: '12px', fontSize: '12px', color: 'rgba(255,255,255,0.4)', textAlign: 'center' }}>
-                                                    No matching guest ledger found. You can still record with custom guest name.
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div>
-                                    <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Vendor / Party Name (Optional)</label>
-                                    <input
-                                        type="text"
-                                        placeholder="e.g. Jamnalal / HP Pump"
-                                        value={cashFormData.vendorName || ''}
-                                        onChange={e => setCashFormData({ ...cashFormData, vendorName: e.target.value })}
-                                        style={darkInputStyle}
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Driver Name (Optional)</label>
-                                    <input
-                                        type="text"
-                                        placeholder="e.g. Sanjay Kumar"
-                                        value={cashFormData.driverName}
-                                        onChange={e => setCashFormData({ ...cashFormData, driverName: e.target.value })}
-                                        style={darkInputStyle}
-                                    />
-                                </div>
-
-                                <div>
-                                    <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Voucher / Receipt No (Optional)</label>
-                                    <input
-                                        type="text"
-                                        placeholder="e.g. VCH-00492"
-                                        value={cashFormData.reference}
-                                        onChange={e => setCashFormData({ ...cashFormData, reference: e.target.value })}
-                                        style={darkInputStyle}
-                                    />
                                 </div>
 
                                 <div>
@@ -3273,24 +3584,11 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                 </div>
 
                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                                    <div>
-                                        <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Category</label>
-                                        <select
-                                            value={editCashFormData.category}
-                                            onChange={e => setEditCashFormData({ ...editCashFormData, category: e.target.value })}
-                                            style={darkInputStyle}
-                                        >
-                                            <option value="General Cash" style={{ background: '#090f1d' }}>General Cash</option>
-                                            <option value="Guest Cash Collection" style={{ background: '#090f1d' }}>Guest Cash Collection</option>
-                                            <option value="Advance Payment" style={{ background: '#090f1d' }}>Advance Payment</option>
-                                            <option value="Driver Cash Settlement" style={{ background: '#090f1d' }}>Driver Cash Settlement</option>
-                                            <option value="Driver Advance" style={{ background: '#090f1d' }}>Driver Advance</option>
-                                            <option value="Fuel / Vehicle Utility" style={{ background: '#090f1d' }}>Fuel / Utility Expense</option>
-                                            <option value="Office Expense" style={{ background: '#090f1d' }}>Office Expense</option>
-                                            <option value="Staff Salary Cash" style={{ background: '#090f1d' }}>Staff Salary Cash</option>
-                                            <option value="Other Expense" style={{ background: '#090f1d' }}>Other Expense</option>
-                                        </select>
-                                    </div>
+                                    {renderCashCategoryField(
+                                        editCashFormData.category,
+                                        (val) => setEditCashFormData({ ...editCashFormData, category: val }),
+                                        'edit'
+                                    )}
                                     <div>
                                         <label style={{ fontSize: '11px', color: '#94a3b8', display: 'block', marginBottom: '4px', fontWeight: '600' }}>Date *</label>
                                         <input
@@ -3722,6 +4020,55 @@ const BankBook = ({ initialTab = 'bank' }) => {
                     </div>
                 )}
             </AnimatePresence>
+            {/* Client Ledger & Payment Statement Drawer */}
+            {ledgerBooking && (
+                <ClientLedgerDrawer
+                    booking={ledgerBooking}
+                    onClose={() => setLedgerBooking(null)}
+                    onAddEntry={() => {
+                        const bkg = ledgerBooking;
+                        const cleanName = String(bkg.clientName || '').trim().replace(/^(Mr\.?|Mrs\.?|Ms\.?)\s*/i, '').trim();
+                        const cid = typeof bkg.client === 'object' ? bkg.client?._id : (bkg.client || '');
+                        setLedgerBooking(null);
+                        setGuestSearchQuery(cleanName ? `Mr. ${cleanName}` : '');
+                        setShowGuestDropdown(false);
+                        if (activeTab === 'cash') {
+                            setCashFormData({
+                                type: 'IN',
+                                amount: bkg.balanceDue > 0 ? String(bkg.balanceDue) : '',
+                                category: 'Booking Payment',
+                                date: todayIST(),
+                                reference: '',
+                                description: bkg.bookingId ? `Payment Received - ${cleanName} (Ref: ${bkg.bookingId})` : `Payment Received - ${cleanName}`,
+                                vendorName: '',
+                                guestName: cleanName,
+                                driverName: '',
+                                bookingRef: bkg._id || '',
+                                clientId: cid || ''
+                            });
+                            setShowAddCashModal(true);
+                        } else {
+                            setTxFormData(prev => ({
+                                ...prev,
+                                type: 'IN',
+                                amount: bkg.balanceDue > 0 ? String(bkg.balanceDue) : '',
+                                category: 'Booking Payment',
+                                date: todayIST(),
+                                description: bkg.bookingId ? `Payment Received - ${cleanName} (Ref: ${bkg.bookingId})` : `Payment Received - ${cleanName}`,
+                                bookingRef: bkg._id || '',
+                                clientId: cid || '',
+                                guestName: cleanName
+                            }));
+                            setShowAddTxModal(true);
+                        }
+                    }}
+                    onEntryUpdated={() => {
+                        fetchBankTransactions();
+                        fetchCashTransactions();
+                        fetchGuestLedgerOptions();
+                    }}
+                />
+            )}
         </div>
     );
 };
