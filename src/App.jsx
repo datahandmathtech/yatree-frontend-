@@ -39,7 +39,6 @@ const DriverSalaries = lazy(() => import('./pages/DriverSalaries'));
 const VehicleMonthlyDetails = lazy(() => import('./pages/VehicleMonthlyDetails'));
 const LiveFeed = lazy(() => import('./pages/LiveFeed'));
 const EventManagement = lazy(() => import('./pages/EventManagement'));
-const LiveEventExcel = lazy(() => import('./pages/LiveEventExcel'));
 const GPSMap = lazy(() => import('./pages/GPSMap'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Profile = lazy(() => import('./pages/Profile'));
@@ -100,8 +99,9 @@ const AdminLayout = ({ children }) => {
       <div className="show-mobile-flex" style={{ display: 'none', position: 'fixed', top: 0, left: 0, right: 0, height: '64px', background: 'rgba(15, 23, 42, 0.9)', backdropFilter: 'blur(20px)', borderBottom: '1px solid rgba(255,255,255,0.08)', zIndex: 99998, padding: '0 20px', alignItems: 'center', justifyContent: 'space-between', width: '100vw' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <img src="/logos/logo.png" alt="Logo" style={{ width: '30px', height: 'auto' }} />
-          <h2 style={{ fontSize: '18px', fontWeight: '900', color: 'white', letterSpacing: '-0.5px', margin: 0 }}>
-            Log<span style={{ color: 'var(--primary, #0ea5e9)' }}>Karo</span>
+          <h2 style={{ fontSize: '18px', fontWeight: '900', color: 'white', letterSpacing: '-0.5px', margin: 0, display: 'inline-flex', alignItems: 'flex-start' }}>
+            <span>Log<span style={{ color: 'var(--primary, #0ea5e9)' }}>Karo</span></span>
+            <sup aria-label="Trademark" style={{ fontSize: '9px', color: '#fbc12a', fontWeight: 700, lineHeight: 1, letterSpacing: '0px', marginTop: '1px', marginLeft: '2px' }}>™</sup>
           </h2>
         </div>
         <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} style={{ width: '40px', height: '40px', background: 'rgba(255,255,255,0.05)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }}>
@@ -188,8 +188,6 @@ const AdminRoutes = () => {
         <>
           <Route path="outside-cars" element={<OutsideCars />} />
           <Route path="event-management" element={<EventManagement />} />
-          <Route path="live-event-excel" element={<LiveEventExcel />} />
-          <Route path="live-event-excel/:eventId" element={<LiveEventExcel />} />
         </>
       )}
       {canAccess('vehiclesManagement') && (

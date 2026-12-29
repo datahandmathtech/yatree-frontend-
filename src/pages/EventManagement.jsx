@@ -2737,20 +2737,6 @@ const EventManagement = () => {
                 </div>
 
                 <div className="flex-resp" style={{ display: 'flex', gap: '12px', width: 'auto' }}>
-                    {/* Live Event Excel Center */}
-                    <button onClick={() => navigate('/admin/live-event-excel')}
-                        className="primary-btn-premium"
-                        style={{
-                            height: '56px', padding: '0 20px', borderRadius: '18px', border: '1px solid rgba(16, 185, 129, 0.4)', cursor: 'pointer',
-                            background: 'rgba(16, 185, 129, 0.12)', color: '#34d399',
-                            fontSize: '13px', fontWeight: '900', display: 'flex', alignItems: 'center', gap: '8px',
-                            boxShadow: '0 10px 25px rgba(16,185,129,0.15)', transition: '0.3s', letterSpacing: '0.5px',
-                            whiteSpace: 'nowrap'
-                        }}
-                    >
-                        <FileSpreadsheet size={19} color="#34d399" /> Live Event Excel
-                    </button>
-
                     {/* + CREATE EVENT LEAD (Always available) */}
                     <button onClick={handleOpenLeadModal}
                         className="primary-btn-premium"
@@ -3040,17 +3026,6 @@ const EventManagement = () => {
                                     <XCircle size={15} /> Cancel / Refund
                                 </button>
                             )}
-                                        <button onClick={(e) => { e.stopPropagation(); navigate(`/admin/live-event-excel/${ev._id}`); }}
-                                            style={{
-                                                height: '38px', padding: '0 12px', borderRadius: '12px', background: 'rgba(16, 185, 129, 0.14)',
-                                                border: '1px solid rgba(16, 185, 129, 0.35)', color: '#34d399', cursor: 'pointer',
-                                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', fontSize: '11.5px', fontWeight: '900', transition: '0.2s'
-                                            }}
-                                            className="action-btn-list"
-                                            title="Open Live Event Excel & Reconciliation Centre for this event"
-                                        >
-                                            <FileSpreadsheet size={15} /> Live Excel
-                                        </button>
                                         <button onClick={(e) => { e.stopPropagation(); handleOpenExcelImport(ev); }}
                                             style={{
                                                 width: '38px', height: '38px', borderRadius: '12px', background: 'rgba(251,191,36,0.1)',

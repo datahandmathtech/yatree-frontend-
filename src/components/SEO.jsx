@@ -2,7 +2,7 @@ import React from 'react';
 import { Helmet } from 'react-helmet-async';
 
 const SEO = ({ title, description, keywords, image }) => {
-    const siteTitle = "LogKaro | Professional Taxi & Fleet Management";
+    const siteTitle = "LogKaro™ | Professional Taxi & Fleet Management";
     const defaultDescription = "Smart Fleet Management solution for modern taxi businesses. Track vehicles, manage drivers, and monitor daily reports with ease.";
     const fullTitle = title ? `${title} | ${siteTitle}` : siteTitle;
 

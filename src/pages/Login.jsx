@@ -160,9 +160,25 @@ const Login = () => {
                                 fontWeight: 700,
                                 letterSpacing: '-0.4px',
                                 color: '#FFFFFF',
-                                textShadow: '0 2px 10px rgba(0,0,0,0.45)'
+                                textShadow: '0 2px 10px rgba(0,0,0,0.45)',
+                                display: 'inline-flex',
+                                alignItems: 'flex-start'
                             }}>
-                                Log<span style={{ color: '#F5B928' }}>Karo</span>
+                                <span>Log<span style={{ color: '#F5B928' }}>Karo</span></span>
+                                <sup
+                                    aria-label="Trademark"
+                                    style={{
+                                        fontSize: '10.5px',
+                                        color: '#fbc12a',
+                                        fontWeight: 700,
+                                        lineHeight: 1,
+                                        letterSpacing: '0px',
+                                        marginTop: '3px',
+                                        marginLeft: '2px'
+                                    }}
+                                >
+                                    ™
+                                </sup>
                             </span>
                         </div>
 
@@ -569,15 +585,40 @@ const Login = () => {
 
                     <div style={{
                         textAlign: 'center',
-                        fontSize: '11.5px',
-                        color: '#64748B',
-                        fontWeight: 400,
-                        letterSpacing: '0.1px'
+                        letterSpacing: '0.1px',
+                        lineHeight: 1.55
                     }}>
-                        Designed by{' '}
-                        <span style={{ color: '#CBD5E1', fontWeight: 500 }}>
-                            Handmath Technologies India Private Limited
-                        </span>
+                        <div style={{
+                            fontSize: '12.5px',
+                            color: '#CBD5E1',
+                            fontWeight: 400
+                        }}>
+                            Powered by{' '}
+                            <span style={{
+                                fontSize: '15px',
+                                fontWeight: 800,
+                                letterSpacing: '-0.3px',
+                                color: '#FFFFFF'
+                            }}>
+                                Log<span style={{ color: '#F5B928' }}>Karo</span>
+                            </span>
+                        </div>
+                        <div style={{
+                            fontSize: '11.5px',
+                            color: '#CBD5E1',
+                            fontWeight: 400,
+                            marginTop: '6px'
+                        }}>
+                            Customised and developed by Handmath Technologies
+                        </div>
+                        <div style={{
+                            fontSize: '11px',
+                            color: '#94A3B8',
+                            fontWeight: 400,
+                            marginTop: '3px'
+                        }}>
+                            © 2026 Handmath Technologies India Private Limited. All rights reserved.
+                        </div>
                     </div>
                 </div>
 
@@ -684,9 +725,12 @@ const Login = () => {
                         color: 'white',
                         margin: '0 0 5px 0',
                         letterSpacing: '-1.5px',
-                        textShadow: '0 4px 12px rgba(0,0,0,0.3)'
+                        textShadow: '0 4px 12px rgba(0,0,0,0.3)',
+                        display: 'inline-flex',
+                        alignItems: 'flex-start',
+                        justifyContent: 'center'
                     }}>
-                        Log <span style={{ color: theme.primary, position: 'relative' }}>
+                        <span>Log <span style={{ color: theme.primary, position: 'relative' }}>
                             Karo
                             <div style={{
                                 position: 'absolute',
@@ -698,7 +742,21 @@ const Login = () => {
                                 opacity: 0.3,
                                 borderRadius: '2px'
                             }} />
-                        </span>
+                        </span></span>
+                        <sup
+                            aria-label="Trademark"
+                            style={{
+                                fontSize: '12px',
+                                color: '#fbc12a',
+                                fontWeight: 700,
+                                lineHeight: 1,
+                                letterSpacing: '0px',
+                                marginTop: '5px',
+                                marginLeft: '2px'
+                            }}
+                        >
+                            ™
+                        </sup>
                     </h2>
                     <p style={{ color: 'rgba(255,255,255,0.5)', fontWeight: '600', fontSize: '15px' }}>Access your enterprise fleet console</p>
                 </div>
@@ -795,6 +853,25 @@ const Login = () => {
                         {isLoading ? <div className="spinner"></div> : 'Sign In'}
                     </button>
                 </form>
+
+                <div style={{
+                    marginTop: '24px',
+                    textAlign: 'center',
+                    lineHeight: 1.55
+                }}>
+                    <div style={{ fontSize: '12px', color: '#CBD5E1' }}>
+                        Powered by{' '}
+                        <span style={{ fontSize: '14px', fontWeight: 800, color: '#FFFFFF' }}>
+                            Log<span style={{ color: '#F5B928' }}>Karo</span>
+                        </span>
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#CBD5E1', marginTop: '4px' }}>
+                        Customised and developed by Handmath Technologies
+                    </div>
+                    <div style={{ fontSize: '10.5px', color: '#94A3B8', marginTop: '2px' }}>
+                        © 2026 Handmath Technologies India Private Limited. All rights reserved.
+                    </div>
+                </div>
             </motion.div>
 
             <style>{`

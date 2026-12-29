@@ -29,6 +29,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCompany } from '../context/CompanyContext';
 import { useLanguage, translations } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import AboutSoftwareModal from './common/AboutSoftwareModal';
 
 const NavItem = ({ item, onClick, isSubItem = false }) => {
     const { t, language } = useLanguage();
@@ -123,6 +124,7 @@ const Sidebar = ({ isOpen, onClose }) => {
     const { language, setLanguage, t } = useLanguage();
     const { theme } = useTheme();
     const location = useLocation();
+    const [isAboutOpen, setIsAboutOpen] = useState(false);
 
     const userRole = user?.role?.toLowerCase() || '';
     const isAdmin = userRole === 'admin' || userRole === 'superadmin' || (userRole.includes('admin') && userRole !== 'executive');
@@ -235,6 +237,40 @@ const Sidebar = ({ isOpen, onClose }) => {
                     .sidebar-nav-scroll::-webkit-scrollbar { width: 4px; }
                     .sidebar-nav-scroll::-webkit-scrollbar-track { background: transparent; }
                     .sidebar-nav-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); borderRadius: 10px; }
+                    .lk-about-link {
+                        width: 100%;
+                        border: 1px solid transparent;
+                        border-radius: 12px;
+                        background: transparent;
+                        color: #8491a4;
+                        display: flex;
+                        align-items: center;
+                        gap: 12px;
+                        padding: 11px 14px;
+                        font-family: Arial, Helvetica, sans-serif;
+                        font-weight: 600;
+                        font-size: 14px;
+                        text-align: left;
+                        cursor: pointer;
+                        white-space: nowrap;
+                        transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+                    }
+                    .lk-about-link svg {
+                        width: 20px;
+                        height: 20px;
+                        flex: none;
+                    }
+                    .lk-about-link:hover,
+                    .lk-about-link:focus-visible {
+                        background: #1a2334;
+                        color: #fac129;
+                        border-color: #293345;
+                        outline: none;
+                    }
+                    .lk-about-link:focus-visible {
+                        outline: 2px solid #fabe27;
+                        outline-offset: 2px;
+                    }
                 `}
             </style>
 
@@ -279,17 +315,31 @@ const Sidebar = ({ isOpen, onClose }) => {
                             style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                         />
                     </motion.div>
-                    <div style={{ overflow: 'hidden' }}>
+                    <div style={{ overflow: 'visible' }}>
                         <h1 style={{
                             fontSize: '24px',
                             fontWeight: '950',
                             color: 'white',
                             margin: 0,
                             letterSpacing: '-1.5px',
-                            display: 'flex',
-                            alignItems: 'center'
+                            display: 'inline-flex',
+                            alignItems: 'flex-start'
                         }}>
-                            Log<span style={{ color: theme.primary }}>Karo</span>
+                            <span>Log<span style={{ color: theme.primary }}>Karo</span></span>
+                            <sup
+                                aria-label="Trademark"
+                                style={{
+                                    fontSize: '10px',
+                                    color: '#fbc12a',
+                                    fontWeight: 700,
+                                    lineHeight: 1,
+                                    letterSpacing: '0px',
+                                    marginTop: '2px',
+                                    marginLeft: '2px'
+                                }}
+                            >
+                                ™
+                            </sup>
                         </h1>
                         <p style={{
                             fontSize: '10px',
@@ -366,7 +416,6 @@ const Sidebar = ({ isOpen, onClose }) => {
                     <NavGroup title="Buy/Sell" labelKey="buy_sell" icon={Briefcase} isOpen={openGroups.buysell} onToggle={() => toggleGroup('buysell')}>
                         {hasAccess('buySell', 'outsideCars') && <NavItem item={{ path: '/admin/outside-cars', label: 'Outside Cars', labelKey: 'outside_cars' }} onClick={onClose} isSubItem />}
                         {hasAccess('buySell', 'eventManagement') && <NavItem item={{ path: '/admin/event-management', label: 'Event Management', labelKey: 'event_management' }} onClick={onClose} isSubItem />}
-                        {hasAccess('buySell', 'eventManagement') && <NavItem item={{ path: '/admin/live-event-excel', label: 'Live Event Excel', labelKey: 'live_event_excel' }} onClick={onClose} isSubItem />}
                     </NavGroup>
                 )}
 
@@ -374,6 +423,19 @@ const Sidebar = ({ isOpen, onClose }) => {
 
                 {hasAccess('staffManagement') && <NavItem item={{ path: '/admin/staff', icon: Users, label: 'Staff Management', labelKey: 'staff_management' }} onClick={onClose} />}
                 {hasAccess('manageAdmins') && <NavItem item={{ path: '/admin/admins', icon: ShieldAlert, label: 'Manage Admins', labelKey: 'manage_admins' }} onClick={onClose} />}
+                <button
+                    type="button"
+                    className="lk-about-link"
+                    aria-haspopup="dialog"
+                    aria-controls="aboutDialog"
+                    onClick={() => setIsAboutOpen(true)}
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 11v5m0-8h.01" />
+                    </svg>
+                    <span>About Software</span>
+                </button>
             </nav>
 
             <div style={{ marginTop: 'auto', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '20px' }}>
@@ -469,6 +531,7 @@ const Sidebar = ({ isOpen, onClose }) => {
                     <span style={{ fontWeight: '700', fontSize: '15px' }}>{t('logout')}</span>
                 </button>
             </div>
+            <AboutSoftwareModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
         </div>
     );
 };
