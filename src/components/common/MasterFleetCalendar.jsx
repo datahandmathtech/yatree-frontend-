@@ -258,7 +258,13 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
             bkg = bookings.find(b => (b.clientName || '').trim().toLowerCase() === clientName.trim().toLowerCase());
         }
 
-        // Fallback: fetch from API if not loaded in monthly view
+        // Fallback: fetch only targeted booking when possible before scanning full list
+        if (!bkg && bkgRef) {
+            try {
+                const singleRes = await axios.get(`/api/bookings/single/${bkgRef}`);
+                if (singleRes?.data?._id) return singleRes.data;
+            } catch (_) {}
+        }
         if (!bkg && selectedCompany?._id) {
             try {
                 const res = await axios.get(`/api/bookings/${selectedCompany._id}`);
@@ -314,8 +320,8 @@ export default function MasterFleetCalendar({ selectedCompany, theme = { primary
             const nextEndStr = `${ny}-${nm}-${nd}`;
 
             const [vRes, dRes, bRes] = await Promise.all([
-                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false`).catch(() => ({ data: [] })),
-                axios.get(`/api/drs/${selectedCompany._id}?from=${prevStartStr}&to=${nextEndStr}`).catch(() => ({ data: [] })),
+                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&lite=true`).catch(() => ({ data: [] })),
+                axios.get(`/api/drs/${selectedCompany._id}?from=${prevStartStr}&to=${nextEndStr}&slim=true`).catch(() => ({ data: [] })),
                 axios.get(`/api/bookings/${selectedCompany._id}`).catch(() => ({ data: [] }))
             ]);
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import axios from '../api/axios';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/exportLoaders';
 import {
     Fuel, Plus, Search, Trash2, Calendar, MapPin, Gauge, Droplets, CreditCard, History, Car, Filter, ChevronDown, User, ArrowUpRight, TrendingUp, Edit, Shield, FileSpreadsheet, Eye, X, Image as ImageIcon, Navigation, ChevronLeft, ChevronRight, Check
 } from 'lucide-react';
@@ -669,7 +669,8 @@ const FuelPage = () => {
 
 
 
-    const downloadExcel = () => {
+    const downloadExcel = async () => {
+        const XLSX = await loadXLSX();
         const dataToExport = filteredEntries.map(e => ({
             'Date': formatDateIST(e.date),
             'Vehicle': e.vehicle?.carNumber || 'N/A',

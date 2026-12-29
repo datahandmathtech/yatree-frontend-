@@ -17,7 +17,7 @@ const instance = axios.create({
 // In-memory GET response cache & in-flight request deduplication for instant page transitions
 const GET_CACHE = new Map();
 const IN_FLIGHT_GETS = new Map();
-const GET_CACHE_TTL_MS = 15 * 1000; // 15s fast cache, immediately cleared on any mutation
+const GET_CACHE_TTL_MS = 45 * 1000; // 45s fast cache, immediately cleared on any mutation
 
 export const clearApiCache = () => {
     GET_CACHE.clear();

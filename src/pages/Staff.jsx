@@ -13,9 +13,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import SEO from '../components/SEO';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
+import { loadXLSX, loadJsPDF } from '../utils/exportLoaders';
 import OfficeGeofencePicker from '../components/OfficeGeofencePicker';
 import { todayIST, toISTDateString, formatDateIST, formatTimeIST, nowIST } from '../utils/istUtils';
 import PremiumDateInput from '../components/common/PremiumDateInput';
@@ -478,7 +476,8 @@ const Staff = () => {
     };
 
 
-    const exportToExcel = () => {
+    const exportToExcel = async () => {
+        const XLSX = await loadXLSX();
         const dataToExport = filteredAttendance.map(record => ({
             'Date': record.date,
             'Staff Name': record.staff?.name || 'Unknown',
@@ -496,11 +495,12 @@ const Staff = () => {
         XLSX.writeFile(wb, `Staff_Attendance_${isRange ? `${fromDate}_to_${toDate}` : toDate}.xlsx`);
     };
 
-    const exportPayrollToExcel = () => {
+    const exportPayrollToExcel = async () => {
         if (!monthlyReport || monthlyReport.length === 0) {
             alert('No payroll data available to export.');
             return;
         }
+        const XLSX = await loadXLSX();
 
         const dataToExport = monthlyReport.map(item => ({
             'Staff Name': item.name,
@@ -543,7 +543,8 @@ const Staff = () => {
         });
     };
 
-    const generateSalarySlipPage = async (doc, staff, isFirstPage = true) => {
+    const generateSalarySlipPage = async (doc, staff, isFirstPage = true, autoTableFn = null) => {
+        const autoTable = autoTableFn || (await loadJsPDF()).autoTable;
         const logoUrl = selectedCompany?.logoUrl || '/logos/logo.png';
         const logo = await loadImage(logoUrl).catch(() => null);
 
@@ -747,8 +748,9 @@ const Staff = () => {
     const downloadSalarySlip = async (staff) => {
         try {
             setIsGeneratingPDF(true);
+            const { jsPDF, autoTable } = await loadJsPDF();
             const doc = new jsPDF();
-            await generateSalarySlipPage(doc, staff, true);
+            await generateSalarySlipPage(doc, staff, true, autoTable);
             const monthName = new Date(parseInt(selectedYear), parseInt(selectedMonth) - 1, 1).toLocaleString('default', { month: 'long' });
             doc.save(`${staff.name}_Salary_Slip_${monthName}_${selectedYear}.pdf`);
         } catch (error) {
@@ -785,11 +787,12 @@ const Staff = () => {
             const { data: fullData } = await axios.get(url);
             const reportToUse = fullData.report || [];
 
+            const { jsPDF, autoTable } = await loadJsPDF();
             const doc = new jsPDF();
             for (let i = 0; i < reportToUse.length; i++) {
                 const staffData = reportToUse[i];
                 if (searchTerm && !staffData.name.toLowerCase().includes(searchTerm.toLowerCase())) continue;
-                await generateSalarySlipPage(doc, staffData, i === 0);
+                await generateSalarySlipPage(doc, staffData, i === 0, autoTable);
             }
 
             const monthName = new Date(parseInt(selectedYear), parseInt(selectedMonth) - 1, 1).toLocaleString('default', { month: 'long' });

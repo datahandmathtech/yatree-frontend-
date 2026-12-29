@@ -6,12 +6,10 @@ import {
     User, MapPin, Target, Briefcase, X, Save, FileSpreadsheet, Users, Building2, TruckIcon, Wallet, Navigation, Download, FileText, IndianRupee, ArrowRight, Check, Clock, Phone,
     UploadCloud, ArrowDownToLine, CheckCircle, XCircle, ShieldCheck
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadXLSX, loadJsPDF } from '../utils/exportLoaders';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCompany } from '../context/CompanyContext';
 import SEO from '../components/SEO';
-import * as XLSX from 'xlsx';
 import PremiumDateInput from '../components/common/PremiumDateInput';
 import EventExcelImportModal from '../components/common/EventExcelImportModal';
 import {
@@ -802,6 +800,7 @@ const EventManagement = () => {
         };
 
         const orientation = cars.length > 4 ? 'landscape' : 'portrait';
+        const { jsPDF, autoTable } = await loadJsPDF();
         const doc = new jsPDF(orientation);
         const pageWidth = doc.internal.pageSize.getWidth();
         const pageHeight = doc.internal.pageSize.getHeight();
@@ -1001,7 +1000,7 @@ const EventManagement = () => {
         doc.save(`${fileBase}_Rate_Sheet.pdf`);
     };
 
-    const handleDownloadRateSheetExcel = (sourceObj) => {
+    const handleDownloadRateSheetExcel = async (sourceObj) => {
         const target = sourceObj || eventFormData;
         const cars = target.selectedCars || [];
         const rows = syncMatrixRowsWithServices(target.serviceRequirements || [], target.rateMatrix || []);
@@ -1009,6 +1008,7 @@ const EventManagement = () => {
             alert('Please select at least 1 Car Name and 1 Service Requirement before exporting.');
             return;
         }
+        const XLSX = await loadXLSX();
         const sheetRows = rows.map((r, idx) => {
             const obj = {
                 'S.NO.': idx + 1,
@@ -1531,6 +1531,7 @@ const EventManagement = () => {
         };
 
         const orientation = cols.length > 5 ? 'landscape' : 'portrait';
+        const { jsPDF, autoTable } = await loadJsPDF();
         const doc = new jsPDF(orientation);
         const pageWidth = doc.internal.pageSize.getWidth();
         const pageHeight = doc.internal.pageSize.getHeight();
@@ -2172,11 +2173,12 @@ const EventManagement = () => {
         }, 300);
     };
 
-    const exportDrsToExcel = () => {
+    const exportDrsToExcel = async () => {
         if (!filteredDrsDuties.length) {
             alert('No duties to export');
             return;
         }
+        const XLSX = await loadXLSX();
         const exportData = filteredDrsDuties.map((d, index) => ({
             'Sl No': index + 1,
             'Date': d.date || '',
@@ -2222,7 +2224,8 @@ const EventManagement = () => {
 
     const targetPercentage = monthlyTarget > 0 ? Math.min(Math.round((currentMonthDuties / monthlyTarget) * 100), 100) : 0;
 
-    const exportExcel = () => {
+    const exportExcel = async () => {
+        const XLSX = await loadXLSX();
         const data = filtered.map(v => {
             const event = events.find(e => e._id === v.eventId);
             return {
@@ -2244,8 +2247,9 @@ const EventManagement = () => {
         XLSX.writeFile(wb, `Event_Duties_${fromDate}_to_${toDate}.xlsx`);
     };
 
-    const exportEventSpecificExcel = (eventData) => {
+    const exportEventSpecificExcel = async (eventData) => {
         if (!eventData) return;
+        const XLSX = await loadXLSX();
         const allDuties = [...eventData.fleetDuties, ...eventData.externalDuties]
             .filter(d => dutyFilter === 'All' || (dutyFilter === 'Fleet' ? d.vehicleSource === 'Fleet' : d.vehicleSource !== 'Fleet'))
             .filter(d => dutyDateFilter === 'All' || formatDateIST(d.date || d.createdAt) === dutyDateFilter)
@@ -2304,6 +2308,7 @@ const EventManagement = () => {
             const logo = await loadImage(selectedCompany?.logoUrl || '/logos/logo.png').catch(() => null);
             const signature = await loadImage(selectedCompany?.ownerSignatureUrl || '/logos/signature.png').catch(() => null);
 
+            const { jsPDF, autoTable } = await loadJsPDF();
             const doc = new jsPDF();
             const pageWidth = doc.internal.pageSize.getWidth();
             const pageHeight = doc.internal.pageSize.getHeight();

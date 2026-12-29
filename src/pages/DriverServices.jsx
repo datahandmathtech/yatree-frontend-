@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from '../api/axios';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/exportLoaders';
 import {
     Wrench,
     Plus,
@@ -314,7 +314,8 @@ const DriverServices = () => {
         }
     };
 
-    const handleExport = () => {
+    const handleExport = async () => {
+        const XLSX = await loadXLSX();
         let exportData = [];
         let fileName = 'Export';
 

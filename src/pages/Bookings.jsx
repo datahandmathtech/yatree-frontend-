@@ -209,7 +209,7 @@ export default function Bookings() {
         try {
             const [dRes, vRes] = await Promise.all([
                 axios.get(`/api/admin/drivers/${selectedCompany._id}?usePagination=false&status=active`).catch(() => ({ data: [] })),
-                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false`).catch(() => ({ data: [] }))
+                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&lite=true`).catch(() => ({ data: [] }))
             ]);
             setDriversList(dRes.data?.drivers || dRes.data || []);
             setVehiclesList(vRes.data?.vehicles || vRes.data || []);

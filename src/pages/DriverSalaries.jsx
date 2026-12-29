@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import axios from '../api/axios';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPDF } from '../utils/exportLoaders';
 import {
     Search, X, Car, ParkingSquare, TrendingDown, Plus,
     Calendar, User, FileText, IndianRupee, CheckCircle,
@@ -642,6 +641,7 @@ const DriverSalaries = ({ isSubComponent = false, driverType = 'Taxi', onStatsUp
             const driverInfo = data.driver || {};
             const summary = data.summary || {};
 
+            const { jsPDF, autoTable } = await loadJsPDF();
             const doc = new jsPDF();
             const pageWidth = doc.internal.pageSize.getWidth();
             const pageHeight = doc.internal.pageSize.getHeight();

@@ -1,7 +1,7 @@
-import LiveDRSOperations from '../components/common/LiveDRSOperations';
-import MasterFleetCalendar from '../components/common/MasterFleetCalendar';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
+const LiveDRSOperations = lazy(() => import('../components/common/LiveDRSOperations'));
+const MasterFleetCalendar = lazy(() => import('../components/common/MasterFleetCalendar'));
 import axios from '../api/axios';
 import {
     Users, Clock, Fuel, X, Camera, LogIn, IndianRupee, Activity,
@@ -529,25 +529,29 @@ const LiveFeed = () => {
             </div>
 
             {viewMode === 'calendar' ? (
-                <MasterFleetCalendar
-                    selectedCompany={selectedCompany}
-                    theme={theme}
-                    onNavigateToDRS={(date) => {
-                        if (date) {
-                            setSelectedDate(date);
-                            setDrsInitialDate(date);
-                        }
-                        setViewMode('drs');
-                    }}
-                />
+                <Suspense fallback={<div style={{ padding: '48px', textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontWeight: 600 }}>Loading Master Calendar...</div>}>
+                    <MasterFleetCalendar
+                        selectedCompany={selectedCompany}
+                        theme={theme}
+                        onNavigateToDRS={(date) => {
+                            if (date) {
+                                setSelectedDate(date);
+                                setDrsInitialDate(date);
+                            }
+                            setViewMode('drs');
+                        }}
+                    />
+                </Suspense>
             ) : viewMode === 'drs' ? (
-                <LiveDRSOperations
-                    selectedCompany={selectedCompany}
-                    theme={theme}
-                    onOpenCalendar={() => setViewMode('calendar')}
-                    initialDrsDate={drsInitialDate}
-                    onConsumedInitialDrsDate={() => setDrsInitialDate(null)}
-                />
+                <Suspense fallback={<div style={{ padding: '48px', textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontWeight: 600 }}>Loading Live DRS...</div>}>
+                    <LiveDRSOperations
+                        selectedCompany={selectedCompany}
+                        theme={theme}
+                        onOpenCalendar={() => setViewMode('calendar')}
+                        initialDrsDate={drsInitialDate}
+                        onConsumedInitialDrsDate={() => setDrsInitialDate(null)}
+                    />
+                </Suspense>
             ) : (
                 <>
 

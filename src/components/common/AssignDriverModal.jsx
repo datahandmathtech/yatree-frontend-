@@ -311,15 +311,15 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             let outVList = [];
             let freshBkg = booking;
 
-            const bookingPromise = (booking?._id && (!Array.isArray(booking.drsDuties) || booking.drsDuties.length === 0 || typeof booking.drsDuties[0] !== 'object'))
+            const bookingPromise = (booking?._id && !String(booking._id).startsWith('bkg-mock'))
                 ? axios.get(`/api/bookings/single/${booking._id}`).catch(() => null)
                 : Promise.resolve(null);
 
             if (compId) {
                 const [dRes, vRes, outVRes, bRes] = await Promise.all([
                     axios.get(`/api/admin/drivers/${compId}?usePagination=false&status=active`).catch(() => ({ data: [] })),
-                    axios.get(`/api/admin/vehicles/${compId}?usePagination=false`).catch(() => ({ data: [] })),
-                    axios.get(`/api/admin/vehicles/${compId}?usePagination=false&type=outside&includeBlocked=true`).catch(() => ({ data: [] })),
+                    axios.get(`/api/admin/vehicles/${compId}?usePagination=false&lite=true`).catch(() => ({ data: [] })),
+                    axios.get(`/api/admin/vehicles/${compId}?usePagination=false&type=outside&includeBlocked=true&lite=true`).catch(() => ({ data: [] })),
                     bookingPromise
                 ]);
                 dList = Array.isArray(dRes.data) ? dRes.data : (dRes.data?.drivers || []);
@@ -349,7 +349,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                         e.setDate(e.getDate() + 4);
                         toStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(e);
                     }
-                    const dateQuery = (fromStr && toStr) ? `from=${fromStr}&to=${toStr}` : 'view=all';
+                    const dateQuery = (fromStr && toStr) ? `from=${fromStr}&to=${toStr}&slim=true` : 'view=all&slim=true';
                     const drsRes = await axios.get(`/api/drs/${compId}?${dateQuery}`);
                     const list = Array.isArray(drsRes.data) ? drsRes.data : (drsRes.data?.data || []);
                     setCompanyDrsDuties(list);
@@ -535,6 +535,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 const pickupVal = drsItem?.pickupPoint || drsItem?.hotel || drsItem?.hotelName || itinItem.pickupPoint || itinForThisDate[0]?.pickupPoint || bkg.pickupLocation || '';
                 const dutyVal =
                     drsItem?.duty ||
+                    drsItem?.itinerary ||
                     drsItem?.sightseeing ||
                     drsItem?.route ||
                     itinItem.duty ||
@@ -1037,7 +1038,32 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         setPanelMode('list');
     };
 
-    const openVehicleReview = (fleetItem, indicesOverride = null) => {
+    const resolveSelectedDriver = (fleetItem, driverIdVal, customNameVal, customPhoneVal) => {
+        const isOutside = fleetItem?.kind === 'outside';
+        if (isOutside || driverIdVal === 'custom') {
+            const name = String(customNameVal || '').trim();
+            return {
+                driverId: name ? 'custom' : '',
+                driverName: name,
+                driverPhone: name ? String(customPhoneVal || '').trim() : ''
+            };
+        }
+        if (!driverIdVal) {
+            return { driverId: '', driverName: '', driverPhone: '' };
+        }
+        const drvObj = (driversList || []).find(d => String(d._id) === String(driverIdVal));
+        if (!drvObj) {
+            return { driverId: '', driverName: '', driverPhone: '' };
+        }
+        return {
+            driverId: String(drvObj._id),
+            driverName: drvObj.name || '',
+            driverPhone: drvObj.mobile || drvObj.phone || ''
+        };
+    };
+
+    const openVehicleReview = (fleetItem, indicesOverride = null, options = {}) => {
+        const preferCarOnly = Boolean(options?.carOnly);
         const targetIndices = indicesOverride || selectedIndices;
         if (additionDraft) {
             if (!additionDraft.time && !additionDraft.isApg) {
@@ -1045,9 +1071,9 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 return;
             }
             setReviewVehicle(fleetItem);
-            setReviewDriverId(fleetItem.kind === 'company' ? (fleetItem.defaultDriverId || '') : 'custom');
-            setReviewCustomDriverName(fleetItem.defaultDriverName || '');
-            setReviewCustomDriverPhone(fleetItem.defaultDriverPhone || '');
+            setReviewDriverId(preferCarOnly ? '' : (fleetItem.kind === 'company' ? (fleetItem.defaultDriverId || '') : 'custom'));
+            setReviewCustomDriverName(preferCarOnly ? '' : (fleetItem.defaultDriverName || ''));
+            setReviewCustomDriverPhone(preferCarOnly ? '' : (fleetItem.defaultDriverPhone || ''));
             setReviewBuyRate(fleetItem.sampleRate > 0 ? String(fleetItem.sampleRate) : '');
             setPanelMode('add-review');
             setPanelOpen(true);
@@ -1061,17 +1087,17 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         setReviewVehicle(fleetItem);
 
         // Pre-fill from existing selected row if same vehicle is already on that row
-        let initialDriverId = fleetItem.kind === 'company' ? (fleetItem.defaultDriverId || '') : 'custom';
-        let initialDriverName = fleetItem.defaultDriverName || '';
-        let initialDriverPhone = fleetItem.defaultDriverPhone || '';
+        let initialDriverId = preferCarOnly ? '' : (fleetItem.kind === 'company' ? (fleetItem.defaultDriverId || '') : 'custom');
+        let initialDriverName = preferCarOnly ? '' : (fleetItem.defaultDriverName || '');
+        let initialDriverPhone = preferCarOnly ? '' : (fleetItem.defaultDriverPhone || '');
         let initialBuyRate = '';
 
-        if (targetIndices.length === 1) {
+        if (!preferCarOnly && targetIndices.length === 1) {
             const row = assignItinerary[targetIndices[0]];
             if (row && ((fleetItem.kind === 'company' && row.vehicleId === fleetItem._id) || (fleetItem.kind === 'outside' && row.vehicleNumber === fleetItem.plate))) {
-                if (row.driverId) initialDriverId = row.driverId;
-                if (row.driverName) initialDriverName = row.driverName;
-                if (row.driverPhone) initialDriverPhone = row.driverPhone;
+                initialDriverId = row.driverId || (row.driverName ? 'custom' : '');
+                initialDriverName = row.driverName || '';
+                initialDriverPhone = row.driverPhone || '';
             }
         }
 
@@ -1096,53 +1122,40 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         scrollSideTop();
     };
 
-    const handleCommitVehicleAssignment = (forceAll = false) => {
-        if (!reviewVehicle || selectedIndices.length === 0) return;
-        const isOutside = reviewVehicle.kind === 'outside';
-
-        let finalDriverId = '';
-        let finalDriverName = '';
-        let finalDriverPhone = '';
-        if (isOutside || reviewDriverId === 'custom') {
-            finalDriverId = 'custom';
-            finalDriverName = reviewCustomDriverName.trim();
-            finalDriverPhone = reviewCustomDriverPhone.trim();
-        } else {
-            const drvObj = (driversList || []).find(d => String(d._id) === String(reviewDriverId));
-            finalDriverId = drvObj ? String(drvObj._id) : '';
-            finalDriverName = drvObj?.name || reviewVehicle.defaultDriverName || '';
-            finalDriverPhone = drvObj?.mobile || drvObj?.phone || reviewVehicle.defaultDriverPhone || '';
-        }
+    const commitVehicleToSelectedIndices = ({ fleetItem, driverInfo, buyRateRaw = '', forceAll = false }) => {
+        if (!fleetItem || selectedIndices.length === 0) return false;
+        const isOutside = fleetItem.kind === 'outside';
+        const { driverId: finalDriverId, driverName: finalDriverName, driverPhone: finalDriverPhone } = driverInfo;
 
         const evals = selectedIndices.map(idx => ({
             idx,
-            ...checkRowAvailability(reviewVehicle, idx, finalDriverName, finalDriverId)
+            ...checkRowAvailability(fleetItem, idx, finalDriverName, finalDriverId)
         }));
         const targetEvals = forceAll ? evals : evals.filter(e => e.free);
         if (targetEvals.length === 0) {
             showToast('No available dates to assign for this vehicle');
-            return;
+            return false;
         }
 
         // Prevent assigning same car twice on same date in single booking even in forceAll
         const targetDatesSet = new Set(targetEvals.map(e => toAssignDateStr(assignItinerary[e.idx]?.date)));
         if (targetDatesSet.size < targetEvals.length) {
             showToast('Choose only one duty per date for this car');
-            return;
+            return false;
         }
 
         const reqType = String(activeBooking?.vehicleType || '').trim();
-        const actualModel = String(reviewVehicle.model || '').trim();
+        const actualModel = String(fleetItem.model || '').trim();
         const isReassign = targetEvals.some(e => {
             const r = assignItinerary[e.idx];
-            return r && (r.vehicleNumber || r.isOutsideCar) && r.vehicleNumber !== reviewVehicle.plate;
+            return r && (r.vehicleNumber || r.isOutsideCar) && r.vehicleNumber !== fleetItem.plate;
         });
         const isTypeMismatch = reqType && actualModel && !actualModel.toLowerCase().includes(reqType.toLowerCase()) && !reqType.toLowerCase().includes(actualModel.toLowerCase());
         if (isTypeMismatch && isReassign) {
-            if (!window.confirm(`Vehicle (${actualModel}) differs from requested ${reqType}. Confirm approved substitution?`)) return;
+            if (!window.confirm(`Vehicle (${actualModel}) differs from requested ${reqType}. Confirm approved substitution?`)) return false;
         }
 
-        const buyVal = isOutside && reviewBuyRate !== '' ? Number(reviewBuyRate) : '';
+        const buyVal = isOutside && buyRateRaw !== '' ? Number(buyRateRaw) : '';
         const applySet = new Set(targetEvals.map(e => e.idx));
 
         setAssignItinerary(prev => prev.map((r, i) => {
@@ -1151,10 +1164,10 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 return {
                     ...r,
                     vehicleId: 'custom',
-                    vehicleNumber: reviewVehicle.plate === 'OUTSIDE-CAR' ? '' : reviewVehicle.plate,
-                    vehicleType: reviewVehicle.model || r.vehicleType,
+                    vehicleNumber: fleetItem.plate === 'OUTSIDE-CAR' ? '' : fleetItem.plate,
+                    vehicleType: fleetItem.model || r.vehicleType,
                     isOutsideCar: true,
-                    ownerName: reviewVehicle.vendorName || '',
+                    ownerName: fleetItem.vendorName || '',
                     buyAmount: buyVal !== '' ? buyVal : r.buyAmount,
                     driverId: finalDriverName ? 'custom' : '',
                     driverName: finalDriverName,
@@ -1163,9 +1176,9 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             }
             return {
                 ...r,
-                vehicleId: String(reviewVehicle._id),
-                vehicleNumber: reviewVehicle.plate,
-                vehicleType: reviewVehicle.model || r.vehicleType,
+                vehicleId: String(fleetItem._id),
+                vehicleNumber: fleetItem.plate,
+                vehicleType: fleetItem.model || r.vehicleType,
                 isOutsideCar: false,
                 ownerName: '',
                 buyAmount: '',
@@ -1175,14 +1188,29 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             };
         }));
 
-        addLog(`Assigned ${reviewVehicle.displayPlate || reviewVehicle.plate} · ${finalDriverName || 'Driver TBA'} (${targetEvals.length} duties)`);
+        addLog(`Assigned ${fleetItem.displayPlate || fleetItem.plate} · ${finalDriverName || 'Car only (Driver later)'} (${targetEvals.length} duties)`);
         const remainingBusy = selectedIndices.filter(i => !applySet.has(i));
         setSelectedIndices(remainingBusy);
         setSearchQuery('');
         setSelectedVendorFilter('');
         setPanelMode('list');
         if (typeof window !== 'undefined' && window.innerWidth <= 960) setPanelOpen(false);
-        showToast(`Assigned ${targetEvals.length} ${targetEvals.length === 1 ? 'duty' : 'duties'} · Click Save & Sync to DRS`);
+        showToast(`Assigned ${targetEvals.length} ${targetEvals.length === 1 ? 'duty' : 'duties'}${finalDriverName ? '' : ' (Car only · Driver later)'} · Click Save & Sync to DRS`);
+        return true;
+    };
+
+    const handleCommitVehicleAssignment = (forceAll = false, options = {}) => {
+        if (!reviewVehicle || selectedIndices.length === 0) return;
+        const carOnly = Boolean(options?.carOnly);
+        const driverInfo = carOnly
+            ? { driverId: '', driverName: '', driverPhone: '' }
+            : resolveSelectedDriver(reviewVehicle, reviewDriverId, reviewCustomDriverName, reviewCustomDriverPhone);
+        commitVehicleToSelectedIndices({
+            fleetItem: reviewVehicle,
+            driverInfo,
+            buyRateRaw: reviewBuyRate,
+            forceAll
+        });
     };
 
     // Row Edit Panel (`•••`)
@@ -1295,30 +1323,17 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         scrollSideTop();
     };
 
-    const handleCommitExtraCab = () => {
-        if (!additionDraft || !reviewVehicle) return;
-        const isOutside = reviewVehicle.kind === 'outside';
-        let finalDriverId = '';
-        let finalDriverName = '';
-        let finalDriverPhone = '';
+    const commitExtraCabWithDriver = (fleetItem, driverInfo, buyRateRaw = '') => {
+        if (!additionDraft || !fleetItem) return;
+        const isOutside = fleetItem.kind === 'outside';
+        const { driverId: finalDriverId, driverName: finalDriverName, driverPhone: finalDriverPhone } = driverInfo;
 
-        if (isOutside || reviewDriverId === 'custom') {
-            finalDriverId = 'custom';
-            finalDriverName = reviewCustomDriverName.trim();
-            finalDriverPhone = reviewCustomDriverPhone.trim();
-        } else {
-            const drvObj = (driversList || []).find(d => String(d._id) === String(reviewDriverId));
-            finalDriverId = drvObj ? String(drvObj._id) : '';
-            finalDriverName = drvObj?.name || reviewVehicle.defaultDriverName || '';
-            finalDriverPhone = drvObj?.mobile || drvObj?.phone || reviewVehicle.defaultDriverPhone || '';
-        }
-
-        const availCheck = checkDateAddAvailability(reviewVehicle, additionDraft.date, finalDriverName, finalDriverId);
+        const availCheck = checkDateAddAvailability(fleetItem, additionDraft.date, finalDriverName, finalDriverId);
         if (!availCheck.free) {
             if (!window.confirm(`${availCheck.reason}. Still add as an extra cab on ${formatShortDayLabel(additionDraft.date)}?`)) return;
         }
 
-        const buyVal = isOutside && reviewBuyRate !== '' ? Number(reviewBuyRate) : '';
+        const buyVal = isOutside && buyRateRaw !== '' ? Number(buyRateRaw) : '';
         const newRow = {
             dayNo: additionDraft.dayNo,
             date: additionDraft.date,
@@ -1326,14 +1341,14 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             isApg: false,
             pickupPoint: additionDraft.pickupPoint || '',
             duty: additionDraft.duty || '',
-            vehicleType: reviewVehicle.model || activeBooking?.vehicleType || 'Innova Crysta',
+            vehicleType: fleetItem.model || activeBooking?.vehicleType || 'Innova Crysta',
             driverId: finalDriverName ? (finalDriverId || 'custom') : '',
             driverName: finalDriverName,
             driverPhone: finalDriverPhone,
-            vehicleId: isOutside ? 'custom' : String(reviewVehicle._id),
-            vehicleNumber: isOutside ? (reviewVehicle.plate === 'OUTSIDE-CAR' ? '' : reviewVehicle.plate) : reviewVehicle.plate,
+            vehicleId: isOutside ? 'custom' : String(fleetItem._id),
+            vehicleNumber: isOutside ? (fleetItem.plate === 'OUTSIDE-CAR' ? '' : fleetItem.plate) : fleetItem.plate,
             isOutsideCar: isOutside,
-            ownerName: isOutside ? (reviewVehicle.vendorName || '') : '',
+            ownerName: isOutside ? (fleetItem.vendorName || '') : '',
             buyAmount: buyVal,
             amount: additionDraft.amt ? Number(additionDraft.amt) : '',
             km: 0,
@@ -1356,14 +1371,51 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             return next;
         });
 
-        addLog(`Added extra cab · ${formatShortDayLabel(additionDraft.date)} · ${reviewVehicle.displayPlate || reviewVehicle.plate}`);
+        addLog(`Added extra cab · ${formatShortDayLabel(additionDraft.date)} · ${fleetItem.displayPlate || fleetItem.plate} · ${finalDriverName || 'Car only (Driver later)'}`);
         setAdditionDraft(null);
         setSelectedIndices([]);
         setSearchQuery('');
         setSelectedVendorFilter('');
         setPanelMode('list');
         if (typeof window !== 'undefined' && window.innerWidth <= 960) setPanelOpen(false);
-        showToast(`Extra cab added for ${formatShortDayLabel(additionDraft.date)} · Click Save & Sync to DRS`);
+        showToast(`Extra cab added for ${formatShortDayLabel(additionDraft.date)}${finalDriverName ? '' : ' (Car only · Driver later)'} · Click Save & Sync to DRS`);
+    };
+
+    const handleCommitExtraCab = (carOnly = false) => {
+        if (!additionDraft || !reviewVehicle) return;
+        const driverInfo = carOnly
+            ? { driverId: '', driverName: '', driverPhone: '' }
+            : resolveSelectedDriver(reviewVehicle, reviewDriverId, reviewCustomDriverName, reviewCustomDriverPhone);
+        commitExtraCabWithDriver(reviewVehicle, driverInfo, reviewBuyRate);
+    };
+
+    const handleDirectCarOnlyAssign = (fleetItem) => {
+        if (!fleetItem) return;
+        const defaultBuyRate = fleetItem.kind === 'outside' && fleetItem.sampleRate > 0 ? String(fleetItem.sampleRate) : '';
+        if (additionDraft) {
+            if (!additionDraft.time && !additionDraft.isApg) {
+                showToast('Choose a pickup time first');
+                return;
+            }
+            commitExtraCabWithDriver(fleetItem, { driverId: '', driverName: '', driverPhone: '' }, defaultBuyRate);
+            return;
+        }
+        if (selectedIndices.length === 0) {
+            showToast('Select one or more days first');
+            return;
+        }
+        const freeCount = selectedIndices.filter(idx => checkRowAvailability(fleetItem, idx, '', '').free).length;
+        if (freeCount === 0) {
+            showToast('Vehicle busy on selected days · Review or override');
+            openVehicleReview(fleetItem, null, { carOnly: true });
+            return;
+        }
+        commitVehicleToSelectedIndices({
+            fleetItem,
+            driverInfo: { driverId: '', driverName: '', driverPhone: '' },
+            buyRateRaw: defaultBuyRate,
+            forceAll: false
+        });
     };
 
     // Quick Vendor / Add Vehicle Form
@@ -1466,17 +1518,21 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         let nextPhone = '';
 
         if (isOutside || changeDriverForm.selectVal === 'custom') {
-            nextId = 'custom';
             nextName = changeDriverForm.customName.trim();
-            nextPhone = changeDriverForm.customPhone.trim();
-            if (!nextName) {
-                showToast('Enter driver name');
+            nextPhone = nextName ? changeDriverForm.customPhone.trim() : '';
+            if (!isOutside && changeDriverForm.selectVal === 'custom' && !nextName) {
+                showToast('Enter custom driver name or pick Assign Driver Later');
                 return;
             }
+            nextId = nextName ? 'custom' : '';
+        } else if (!changeDriverForm.selectVal) {
+            nextId = '';
+            nextName = '';
+            nextPhone = '';
         } else {
             const drv = (driversList || []).find(d => String(d._id) === String(changeDriverForm.selectVal));
             if (!drv) {
-                showToast('Choose a driver');
+                showToast('Choose a valid driver');
                 return;
             }
             nextId = String(drv._id);
@@ -1484,7 +1540,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             nextPhone = drv.mobile || drv.phone || '';
         }
 
-        addLog(`${formatShortDayLabel(r.date)} · Driver ${r.driverName || 'None'} → ${nextName}`);
+        addLog(`${formatShortDayLabel(r.date)} · Driver ${r.driverName || 'NA'} → ${nextName || 'NA (Driver later)'}`);
         setAssignItinerary(prev => prev.map((row, i) => (i !== idx ? row : {
             ...row,
             driverId: nextId,
@@ -1492,7 +1548,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
             driverPhone: nextPhone
         })));
         setModalDialog(null);
-        showToast(`Driver updated for ${formatShortDayLabel(r.date)}`);
+        showToast(nextName ? `Driver updated for ${formatShortDayLabel(r.date)}` : `Driver cleared (Assign later) for ${formatShortDayLabel(r.date)}`);
     };
 
     // Save to Backend
@@ -1635,11 +1691,18 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
         }));
     })();
 
+    const activeReviewDriver = reviewVehicle
+        ? resolveSelectedDriver(reviewVehicle, reviewDriverId, reviewCustomDriverName, reviewCustomDriverPhone)
+        : { driverId: '', driverName: '', driverPhone: '' };
+
     const reviewEvalList = reviewVehicle && !additionDraft
-        ? selectedIndices.map(idx => ({ idx, label: formatShortDayLabel(assignItinerary[idx]?.date), ...checkRowAvailability(reviewVehicle, idx, reviewCustomDriverName || null, reviewDriverId || null) }))
+        ? selectedIndices.map(idx => ({ idx, label: formatShortDayLabel(assignItinerary[idx]?.date), ...checkRowAvailability(reviewVehicle, idx, activeReviewDriver.driverName, activeReviewDriver.driverId) }))
         : [];
     const reviewAvailList = reviewEvalList.filter(e => e.free);
     const reviewBusyList = reviewEvalList.filter(e => !e.free);
+    const reviewCarOnlyAvailCount = reviewVehicle && !additionDraft
+        ? selectedIndices.filter(idx => checkRowAvailability(reviewVehicle, idx, '', '').free).length
+        : 0;
 
     const editMarginGap = editingRowIdx !== null && assignItinerary[editingRowIdx]?.isOutsideCar
         ? Math.round(((Number(editForm.amt) || 0) - (Number(editForm.buy) || 0)) * 100) / 100
@@ -1872,8 +1935,13 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                                         <span className={`lk-pill ${isOutside ? 'orange' : ''}`}>{isOutside ? 'Outside' : 'Own'}</span>
                                                         {r.vehicleNumber || 'Car TBA'}
                                                     </button>
-                                                    <button type="button" className="lk-driverbtn" onClick={() => openChangeDriverModal(i)}>
-                                                        {r.driverName ? `${r.driverName}　✎` : '＋ Driver　✎'}
+                                                    <button
+                                                        type="button"
+                                                        className={`lk-driverbtn ${!r.driverName ? 'tba' : ''}`}
+                                                        onClick={() => openChangeDriverModal(i)}
+                                                        title={r.driverName ? 'Change or clear driver' : 'Assign driver later on travel day'}
+                                                    >
+                                                        {r.driverName ? `${r.driverName}　✎` : 'NA · ＋ Driver　✎'}
                                                     </button>
                                                     {isOutside && displayVendor && <small>{displayVendor}</small>}
                                                 </>
@@ -2120,12 +2188,12 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                 {reviewVehicle.kind === 'outside' ? (
                                     <>
                                         <label>
-                                            Vendor driver
+                                            Vendor driver (optional — blank for Car Only)
                                             <input
                                                 type="text"
                                                 value={reviewCustomDriverName}
                                                 onChange={(e) => setReviewCustomDriverName(e.target.value)}
-                                                placeholder="Driver name (optional)"
+                                                placeholder="Driver name (leave blank for NA)"
                                             />
                                         </label>
                                         <label>
@@ -2142,8 +2210,22 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                     <>
                                         <label>
                                             Company driver
-                                            <select value={reviewDriverId} onChange={(e) => setReviewDriverId(e.target.value)}>
-                                                <option value="">-- Unassigned --</option>
+                                            <select
+                                                value={reviewDriverId}
+                                                onChange={(e) => {
+                                                    const val = e.target.value;
+                                                    setReviewDriverId(val);
+                                                    if (!val) {
+                                                        setReviewCustomDriverName('');
+                                                        setReviewCustomDriverPhone('');
+                                                    } else if (val !== 'custom') {
+                                                        const drv = (driversList || []).find(d => String(d._id) === String(val));
+                                                        setReviewCustomDriverName(drv?.name || '');
+                                                        setReviewCustomDriverPhone(drv?.mobile || drv?.phone || '');
+                                                    }
+                                                }}
+                                            >
+                                                <option value="">-- No Driver Now (Assign Later / NA) --</option>
                                                 <option value="custom">+ Custom / Outsourced Driver</option>
                                                 {(driversList || []).map(d => (
                                                     <option key={d._id} value={d._id}>
@@ -2231,7 +2313,19 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                         className="lk-primary lk-wide"
                                         onClick={() => handleCommitVehicleAssignment(false)}
                                     >
-                                        Assign · {reviewAvailList.length} {reviewAvailList.length === 1 ? 'duty' : 'duties'}
+                                        {activeReviewDriver.driverName
+                                            ? `Assign · ${reviewAvailList.length} ${reviewAvailList.length === 1 ? 'duty' : 'duties'}`
+                                            : `Assign Car Only · ${reviewAvailList.length} ${reviewAvailList.length === 1 ? 'duty' : 'duties'}`}
+                                    </button>
+                                )}
+                                {activeReviewDriver.driverName && reviewCarOnlyAvailCount > 0 && (
+                                    <button
+                                        type="button"
+                                        className="lk-wide lk-caronly-wide"
+                                        onClick={() => handleCommitVehicleAssignment(false, { carOnly: true })}
+                                        style={{ marginTop: '8px' }}
+                                    >
+                                        Assign Car Only (Driver Later) · {reviewCarOnlyAvailCount} {reviewCarOnlyAvailCount === 1 ? 'duty' : 'duties'}
                                     </button>
                                 )}
                                 {reviewBusyList.length > 0 && (
@@ -2263,12 +2357,12 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                 {reviewVehicle.kind === 'outside' ? (
                                     <>
                                         <label>
-                                            Vendor driver
+                                            Vendor driver (optional — blank for Car Only)
                                             <input
                                                 type="text"
                                                 value={reviewCustomDriverName}
                                                 onChange={(e) => setReviewCustomDriverName(e.target.value)}
-                                                placeholder="Driver name (optional)"
+                                                placeholder="Driver name (leave blank for NA)"
                                             />
                                         </label>
                                         <label>
@@ -2284,8 +2378,22 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                 ) : (
                                     <label>
                                         Company driver
-                                        <select value={reviewDriverId} onChange={(e) => setReviewDriverId(e.target.value)}>
-                                            <option value="">-- Unassigned --</option>
+                                        <select
+                                            value={reviewDriverId}
+                                            onChange={(e) => {
+                                                const val = e.target.value;
+                                                setReviewDriverId(val);
+                                                if (!val) {
+                                                    setReviewCustomDriverName('');
+                                                    setReviewCustomDriverPhone('');
+                                                } else if (val !== 'custom') {
+                                                    const drv = (driversList || []).find(d => String(d._id) === String(val));
+                                                    setReviewCustomDriverName(drv?.name || '');
+                                                    setReviewCustomDriverPhone(drv?.mobile || drv?.phone || '');
+                                                }
+                                            }}
+                                        >
+                                            <option value="">-- No Driver Now (Assign Later / NA) --</option>
                                             <option value="custom">+ Custom Driver</option>
                                             {(driversList || []).map(d => (
                                                 <option key={d._id} value={d._id}>{d.name}</option>
@@ -2294,7 +2402,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                     </label>
                                 )}
                                 {(() => {
-                                    const av = checkDateAddAvailability(reviewVehicle, additionDraft.date, reviewCustomDriverName || null, reviewDriverId || null);
+                                    const av = checkDateAddAvailability(reviewVehicle, additionDraft.date, activeReviewDriver.driverName, activeReviewDriver.driverId);
                                     return (
                                         <p className={av.free ? 'lk-green' : 'lk-red'}>
                                             {av.free ? `Available · ${formatShortDayLabel(additionDraft.date)}` : av.reason}
@@ -2321,9 +2429,16 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                     </section>
                                 )}
                                 <p>Customer rate · {additionDraft.amt ? formatMoney(additionDraft.amt) : 'Pending (set in table/edit)'}</p>
-                                <button type="button" className="lk-primary lk-wide" onClick={handleCommitExtraCab}>
-                                    Add cab · {formatShortDayLabel(additionDraft.date)}
+                                <button type="button" className="lk-primary lk-wide" onClick={() => handleCommitExtraCab(false)}>
+                                    {activeReviewDriver.driverName
+                                        ? `Add cab · ${formatShortDayLabel(additionDraft.date)}`
+                                        : `Add Car Only · ${formatShortDayLabel(additionDraft.date)}`}
                                 </button>
+                                {activeReviewDriver.driverName && (
+                                    <button type="button" className="lk-wide lk-caronly-wide" onClick={() => handleCommitExtraCab(true)} style={{ marginTop: '8px' }}>
+                                        Add Car Only (Driver Later) · {formatShortDayLabel(additionDraft.date)}
+                                    </button>
+                                )}
                             </div>
                             <button type="button" className="lk-wide" onClick={() => { setAdditionDraft(null); setPanelMode('list'); }}>
                                 Cancel
@@ -2570,25 +2685,37 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                             const availCount = additionDraft
                                                 ? (checkDateAddAvailability(item, additionDraft.date).free ? 1 : 0)
                                                 : selectedIndices.filter(idx => checkRowAvailability(item, idx).free).length;
-                                            const statusClass = !count ? 'lk-blue' : (availCount === count ? 'lk-green' : (availCount > 0 ? 'lk-gold' : 'lk-red'));
-                                            const statusText = !count ? 'Select days' : (availCount === count ? 'Available' : (availCount > 0 ? `${availCount}/${count} days` : 'Busy'));
+                                            const carOnlyAvailCount = additionDraft
+                                                ? (checkDateAddAvailability(item, additionDraft.date, '', '').free ? 1 : 0)
+                                                : selectedIndices.filter(idx => checkRowAvailability(item, idx, '', '').free).length;
+                                            const statusClass = !count ? 'lk-blue' : (availCount === count ? 'lk-green' : (availCount > 0 ? 'lk-gold' : (carOnlyAvailCount > 0 ? 'lk-gold' : 'lk-red')));
+                                            const statusText = !count ? 'Select days' : (availCount === count ? 'Available' : (availCount > 0 ? `${availCount}/${count} days` : (carOnlyAvailCount > 0 ? 'Car free' : 'Busy')));
                                             return (
-                                                <button
-                                                    key={item.key}
-                                                    type="button"
-                                                    className="lk-vehicle"
-                                                    onClick={() => openVehicleReview(item)}
-                                                >
-                                                    <VehicleSilhouette isBus={isBusModel(item.model)} />
-                                                    <div>
-                                                        <strong>{item.displayPlate || item.plate}</strong>
-                                                        <small>{item.model}{item.defaultDriverName ? ` · ${item.defaultDriverName}` : ''}</small>
-                                                        {item.vendorName && !selectedVendorFilter && <small>{item.vendorName}</small>}
-                                                    </div>
-                                                    <div className={`lk-push ${statusClass}`}>
-                                                        {statusText}　›
-                                                    </div>
-                                                </button>
+                                                <div key={item.key} className="lk-vehicle-row">
+                                                    <button
+                                                        type="button"
+                                                        className="lk-vehicle"
+                                                        onClick={() => openVehicleReview(item)}
+                                                    >
+                                                        <VehicleSilhouette isBus={isBusModel(item.model)} />
+                                                        <div style={{ minWidth: 0 }}>
+                                                            <strong>{item.displayPlate || item.plate}</strong>
+                                                            <small>{item.model}{item.defaultDriverName ? ` · ${item.defaultDriverName}` : ''}</small>
+                                                            {item.vendorName && !selectedVendorFilter && <small>{item.vendorName}</small>}
+                                                        </div>
+                                                        <div className={`lk-push ${statusClass}`}>
+                                                            {statusText}　›
+                                                        </div>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="lk-caronly-btn"
+                                                        onClick={() => handleDirectCarOnlyAssign(item)}
+                                                        title={count ? `Direct Car Only — assign ${item.displayPlate || item.plate} without driver (${carOnlyAvailCount}/${count} free)` : 'Select days first to assign Car Only'}
+                                                    >
+                                                        Car only
+                                                    </button>
+                                                </div>
                                             );
                                         })}
                                     </>
@@ -2636,7 +2763,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                                     value={changeDriverForm.selectVal}
                                                     onChange={(e) => setChangeDriverForm(f => ({ ...f, selectVal: e.target.value }))}
                                                 >
-                                                    <option value="">-- Choose driver --</option>
+                                                    <option value="">-- Assign Driver Later (NA) --</option>
                                                     <option value="custom">+ Custom / Outsourced Driver</option>
                                                     {effDriverListForModal.map(d => (
                                                         <option key={d._id} value={d._id}>
@@ -2649,12 +2776,24 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                                         {(isOutside || changeDriverForm.selectVal === 'custom') && (
                                             <>
                                                 <label>
-                                                    Driver name
+                                                    <span className="lk-flex lk-spread">
+                                                        <span>Driver name (leave blank for NA)</span>
+                                                        {isOutside && changeDriverForm.customName && (
+                                                            <button
+                                                                type="button"
+                                                                className="lk-plain lk-gold"
+                                                                style={{ fontSize: '11.5px', padding: 0 }}
+                                                                onClick={() => setChangeDriverForm(f => ({ ...f, customName: '', customPhone: '' }))}
+                                                            >
+                                                                Clear driver (NA)
+                                                            </button>
+                                                        )}
+                                                    </span>
                                                     <input
-                                                        required
                                                         maxLength={70}
                                                         value={changeDriverForm.customName}
                                                         onChange={(e) => setChangeDriverForm(f => ({ ...f, customName: e.target.value }))}
+                                                        placeholder="Leave blank to assign later (NA)"
                                                     />
                                                 </label>
                                                 <label>
@@ -2835,6 +2974,7 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 .lk-regbtn, .lk-driverbtn { display: block; padding: 2px 0 !important; background: none !important; border: 0 !important; line-height: 1.4; font-size: 13.5px; }
                 .lk-regbtn:hover, .lk-driverbtn:hover { text-decoration: underline; }
                 .lk-driverbtn { color: var(--blue) !important; font-size: 13px !important; }
+                .lk-driverbtn.tba { color: #fbbf24 !important; }
                 .lk-add { border: 1px dashed #987331 !important; color: var(--gold) !important; background: #3c301e77 !important; padding: 9px 12px !important; }
                 .lk-dots-wrap { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
                 .lk-dots { text-align: center !important; padding: 5px 6px !important; white-space: nowrap; }
@@ -2856,11 +2996,19 @@ export default function AssignDriverModal({ isOpen, onClose, booking, onSaved, c
                 .lk-days button.on, .lk-mini-pill.on { border-color: var(--gold) !important; color: #ffce5e !important; background: #3d3020 !important; }
                 .lk-mini-pill { padding: 3px 8px !important; font-size: 11px !important; border-radius: 6px !important; }
                 .lk-search { width: 100%; background: #0b1220 !important; padding: 12px !important; font-size: 13px !important; }
+                .lk-vehicle-row { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--edge); padding: 2px 0; }
+                .lk-vehicle-row:hover { background: #19263c; }
                 .lk-vehicle { border: 0 !important; border-radius: 0 !important; border-bottom: 1px solid var(--edge) !important; width: 100%; background: none !important; padding: 13px 2px !important; text-align: left; gap: 9px; }
                 .lk-vehicle:hover { background: #19263c !important; }
-                .lk-vehicle small { font-weight: 400; }
+                .lk-vehicle-row .lk-vehicle { flex: 1; min-width: 0; border-bottom: 0 !important; padding: 11px 4px !important; }
+                .lk-vehicle-row .lk-vehicle:hover { background: transparent !important; }
+                .lk-vehicle small { font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
                 .lk-vehicle strong { font-size: 14px; display: block; }
                 .lk-vehicle .lk-push { font-size: 11px; text-align: right; white-space: nowrap; }
+                .lk-caronly-btn { flex-shrink: 0; padding: 5px 8px !important; font-size: 11px !important; font-weight: 700; border-radius: 7px !important; border: 1px solid #6b5732 !important; color: #ffce5e !important; background: #262016 !important; white-space: nowrap; }
+                .lk-caronly-btn:hover { background: #3b2f1c !important; border-color: var(--gold) !important; }
+                .lk-caronly-wide { border-color: #6b5732 !important; color: #ffce5e !important; background: #262016 !important; }
+                .lk-caronly-wide:hover { background: #3b2f1c !important; border-color: var(--gold) !important; }
                 .lk-car-svg { width: 42px; flex: none; }
                 .lk-box { padding: 16px; background: #152036; border: 1px solid #31415b; border-radius: 12px; margin: 13px 0; }
                 .lk-box p { line-height: 1.55; margin: 10px 0; }

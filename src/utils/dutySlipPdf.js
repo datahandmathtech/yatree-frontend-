@@ -1,5 +1,4 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPDF } from './exportLoaders';
 
 const loadImageAsDataUrl = (url) => {
     return new Promise((resolve) => {
@@ -62,6 +61,7 @@ const formatDurationText = (mins) => {
 export const generateDutySlipPDF = async (duty, company = {}, driverInfo = {}) => {
     if (!duty) return;
     const slip = duty.dutySlip || {};
+    const { jsPDF, autoTable } = await loadJsPDF();
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();

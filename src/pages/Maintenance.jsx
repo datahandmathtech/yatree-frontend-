@@ -2,8 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import axios from '../api/axios';
 import BankSelector from '../components/common/BankSelector';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPDF } from '../utils/exportLoaders';
 import {
     Wrench,
     Plus,
@@ -861,6 +860,7 @@ const Maintenance = () => {
             const sigUrl = selectedCompany?.ownerSignatureUrl || '/logos/signature.png';
             const signature = await loadImage(sigUrl).catch(() => null);
 
+            const { jsPDF, autoTable } = await loadJsPDF();
             const doc = new jsPDF();
             const pageWidth = doc.internal.pageSize.getWidth();
             const pageHeight = doc.internal.pageSize.getHeight();

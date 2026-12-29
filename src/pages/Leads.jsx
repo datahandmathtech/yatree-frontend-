@@ -13,9 +13,7 @@ import {
     ExternalLink, RefreshCw, MessageCircle, Calculator, Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import html2canvas from 'html2canvas';
+import { loadJsPDF, loadHtml2Canvas } from '../utils/exportLoaders';
 import SEO from '../components/SEO';
 import { generateBookingConfirmationPDF } from '../utils/bookingConfirmationPdf';
 import ImageUploader from '../components/common/ImageUploader';
@@ -655,7 +653,7 @@ export default function Leads() {
         if (!selectedCompany?._id) return;
         try {
             setLoadingBookings(true);
-            const { data } = await axios.get(`/api/bookings/${selectedCompany._id}`);
+            const { data } = await axios.get(`/api/bookings/${selectedCompany._id}?compact=true`);
             setCompanyBookings(data || []);
         } catch (err) {
             console.error("Error fetching company bookings:", err);
@@ -1285,7 +1283,8 @@ export default function Leads() {
     };
 
     // Standardized Corporate Quotation PDF (With Amount OR Without Amount)
-    const generateQuotationPDF = (lead, { withAmount = true } = {}) => {
+    const generateQuotationPDF = async (lead, { withAmount = true } = {}) => {
+        const { jsPDF, autoTable } = await loadJsPDF();
         const doc = new jsPDF();
         const pageWidth = doc.internal.pageSize.width || 210;
 
@@ -1516,6 +1515,7 @@ export default function Leads() {
             await new Promise(resolve => setTimeout(resolve, 80));
 
             const element = tourCardRef.current;
+            const html2canvas = await loadHtml2Canvas();
             const canvas = await html2canvas(element, {
                 scale: 2,
                 useCORS: true,

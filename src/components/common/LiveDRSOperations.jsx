@@ -301,10 +301,16 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
             const requests = [
                 axios.get(`/api/bookings/${selectedCompany._id}`).catch(() => ({ data: [] })),
                 axios.get(`/api/admin/events/${selectedCompany._id}`).catch(() => ({ data: [] })),
-                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&type=event_all`).catch(() => ({ data: { vehicles: [] } }))
+                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&type=event_all&lite=true`).catch(() => ({ data: { vehicles: [] } }))
             ];
             if (shouldFetchAllDrs) {
-                requests.push(axios.get(`/api/drs/${selectedCompany._id}?view=all`).catch(() => ({ data: [] })));
+                const now = new Date();
+                const fromDt = new Date(now);
+                fromDt.setDate(fromDt.getDate() - 30);
+                const toDt = new Date(now);
+                toDt.setDate(toDt.getDate() + 45);
+                const fmtYmd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+                requests.push(axios.get(`/api/drs/${selectedCompany._id}?from=${fmtYmd(fromDt)}&to=${fmtYmd(toDt)}&slim=true`).catch(() => ({ data: [] })));
             }
             const results = await Promise.all(requests);
             const [bRes, eRes, evRes, drsAllRes] = results;
@@ -368,9 +374,9 @@ export default function LiveDRSOperations({ selectedCompany, theme, onOpenCalend
         try {
             const [dRes, vRes, bRes, outVRes] = await Promise.all([
                 axios.get(`/api/admin/drivers/${selectedCompany._id}?usePagination=false&status=active`).catch(() => ({ data: [] })),
-                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false`).catch(() => ({ data: [] })),
+                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&lite=true`).catch(() => ({ data: [] })),
                 axios.get(`/api/banks/company/${selectedCompany._id}`).catch(() => ({ data: [] })),
-                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&type=outside&includeBlocked=true`).catch(() => ({ data: [] }))
+                axios.get(`/api/admin/vehicles/${selectedCompany._id}?usePagination=false&type=outside&includeBlocked=true&lite=true`).catch(() => ({ data: [] }))
             ]);
             setDrivers(dRes.data?.drivers || dRes.data || []);
             setVehicles(vRes.data?.vehicles || vRes.data || []);

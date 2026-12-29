@@ -3,7 +3,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import axios from '../api/axios';
 import { Plus, Search, Trash2, User as UserIcon, Users, X, CheckCircle, AlertCircle, LogIn, LogOut, Car, Filter, Download, Phone, Edit2, IndianRupee, Calendar, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Camera, Image as ImageIcon, Eye, TrendingUp, History, Fuel, MapPin, FileText, RefreshCw, ZapOff, Save } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/exportLoaders';
 import { useAuth } from '../context/AuthContext';
 import { useCompany } from '../context/CompanyContext';
 import { useTheme } from '../context/ThemeContext';
@@ -1304,8 +1304,9 @@ const Freelancers = () => {
     const uniqueDrops = [...new Set(attendance.map(a => a.dropLocation).filter(Boolean))].sort();
 
 
-    const handleDownloadExcel = () => {
+    const handleDownloadExcel = async () => {
         if (filteredAttendance.length === 0) return alert('No data to download');
+        const XLSX = await loadXLSX();
 
         const data = filteredAttendance.map(a => ({
             'Date': a.date,

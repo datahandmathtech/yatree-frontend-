@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import axios from '../api/axios';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/exportLoaders';
 import {
     MapPin, Plus, PlusCircle, Search, Trash2, Calendar, History, Car, User, Shield, FileSpreadsheet, Edit, IndianRupee, Eye, X, Image as ImageIcon, Camera, ChevronDown, ChevronLeft, ChevronRight
 } from 'lucide-react';
@@ -497,7 +497,8 @@ const ParkingPage = () => {
         });
     };
 
-    const downloadExcel = () => {
+    const downloadExcel = async () => {
+        const XLSX = await loadXLSX();
         const dataToExport = filteredEntries.map(e => ({
             'Date': formatDateIST(e.date),
             'Vehicle': e.vehicle?.carNumber || 'N/A',

@@ -31,8 +31,7 @@ import {
     FileText
 } from 'lucide-react';
 import DutySlipModal from '../components/common/DutySlipModal';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPDF } from '../utils/exportLoaders';
 import { useLanguage } from '../context/LanguageContext';
 import SEO from '../components/SEO';
 import {
@@ -837,6 +836,7 @@ const DriverPortal = () => {
             const monthName = new Date(ledgerYear, ledgerMonth - 1, 1).toLocaleString('default', { month: 'long' });
             const periodLabel = `${monthName} ${ledgerYear}`;
 
+            const { jsPDF, autoTable } = await loadJsPDF();
             const doc = new jsPDF();
             const pageWidth = doc.internal.pageSize.getWidth();
             const pageHeight = doc.internal.pageSize.getHeight();

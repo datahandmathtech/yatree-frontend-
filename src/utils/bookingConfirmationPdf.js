@@ -1,7 +1,7 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPDF } from './exportLoaders';
 
-export const generateBookingConfirmationPDF = (booking, company, { withAmount = true } = {}) => {
+export const generateBookingConfirmationPDF = async (booking, company, { withAmount = true } = {}) => {
+    const { jsPDF, autoTable } = await loadJsPDF();
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.width;
     const pageHeight = doc.internal.pageSize.height;

@@ -1,5 +1,4 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPDF } from './exportLoaders';
 
 // Helper: Convert number to Indian currency words
 const numberToWordsIndian = (num) => {
@@ -33,7 +32,8 @@ const numberToWordsIndian = (num) => {
     return `Rupees ${result}${paiseResult} Only`;
 };
 
-export const generateTaxInvoicePDF = (invoice, company) => {
+export const generateTaxInvoicePDF = async (invoice, company) => {
+    const { jsPDF, autoTable } = await loadJsPDF();
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.width;
     const pageHeight = doc.internal.pageSize.height;

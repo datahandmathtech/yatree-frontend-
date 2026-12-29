@@ -1,7 +1,7 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { loadJsPDF } from './exportLoaders';
 
-export const generateClientLedgerPDF = (booking, ledgerRows, company = {}) => {
+export const generateClientLedgerPDF = async (booking, ledgerRows, company = {}) => {
+    const { jsPDF, autoTable } = await loadJsPDF();
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.width;
     const pageHeight = doc.internal.pageSize.height;
