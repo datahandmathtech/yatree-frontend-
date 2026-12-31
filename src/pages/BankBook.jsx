@@ -11,6 +11,7 @@ import { useCompany } from '../context/CompanyContext';
 import ImageUploader from '../components/common/ImageUploader';
 import ClientLedgerDrawer from '../components/common/ClientLedgerDrawer';
 import { todayIST, formatDateIST, toISTDateString } from '../utils/istUtils';
+import { exportBankBookExcel, exportCashBookExcel } from '../utils/ledgerExcelExport';
 import SEO from '../components/SEO';
 
 const MONTH_NAMES = [
@@ -91,6 +92,7 @@ const BankBook = ({ initialTab = 'bank' }) => {
     const [transactions, setTransactions] = useState([]);
     const [bankStats, setBankStats] = useState({ totalIn: 0, totalOut: 0, periodBalance: 0, currentBalance: 0 });
     const [bankLoading, setBankLoading] = useState(true);
+    const [exportingExcel, setExportingExcel] = useState(false);
 
     // Filters for Bank Book (Daily / Date Range / Monthly)
     const [periodType, setPeriodType] = useState('daily');
@@ -525,6 +527,26 @@ const BankBook = ({ initialTab = 'bank' }) => {
         ? 'All Time'
         : `${MONTH_NAMES[filterMonth - 1]} ${filterYear}`;
 
+    const cashPeriodSlug = cashPeriodType === 'daily'
+        ? filterDate
+        : cashPeriodType === 'range'
+        ? `${rangeStartDate}_to_${rangeEndDate}`
+        : cashPeriodType === 'all'
+        ? 'All_Time'
+        : `${MONTH_NAMES[filterMonth - 1]}_${filterYear}`;
+
+    const bankPeriodLabel = periodType === 'daily'
+        ? formatDateIST(filterDate)
+        : periodType === 'range'
+        ? `${formatDateIST(rangeStartDate)} to ${formatDateIST(rangeEndDate)}`
+        : `${MONTHS.find(m => m.val === filterMonth)?.label || filterMonth} ${filterYear}`;
+
+    const bankPeriodSlug = periodType === 'daily'
+        ? filterDate
+        : periodType === 'range'
+        ? `${rangeStartDate}_to_${rangeEndDate}`
+        : `${MONTHS.find(m => m.val === filterMonth)?.label || filterMonth}_${filterYear}`;
+
     const handleCreateCashCategory = async (onSelectVal) => {
         const clean = String(newCustomCategoryName || '').trim();
         if (!clean || !selectedCompany?._id) return;
@@ -557,6 +579,73 @@ const BankBook = ({ initialTab = 'bank' }) => {
             return cb - ca;
         });
     }, [transactions]);
+
+    const displayedBankTransactions = useMemo(() => {
+        return sortedBankTransactions.filter(tx => (typeFilter === 'ALL' ? true : tx.type === typeFilter));
+    }, [sortedBankTransactions, typeFilter]);
+
+    const handleDownloadBankExcel = async () => {
+        if (displayedBankTransactions.length === 0) {
+            alert('No bank transactions found for the current filter to export.');
+            return;
+        }
+        const selectedBank = selectedBankId === 'all'
+            ? null
+            : bankAccounts.find(b => String(b._id) === String(selectedBankId));
+        const accountLabel = selectedBank ? selectedBank.bankName : 'All_Bank_Accounts';
+
+        setExportingExcel(true);
+        try {
+            await exportBankBookExcel({
+                transactions: displayedBankTransactions,
+                companyName: selectedCompany?.name || 'Company',
+                accountLabel,
+                periodLabel: bankPeriodLabel,
+                periodSlug: bankPeriodSlug,
+                typeFilter,
+                searchTerm,
+                formatParticulars,
+                formatTourDate,
+                resolveReceiptUrl
+            });
+        } catch (err) {
+            console.error('Error exporting bank book excel:', err);
+            alert('Failed to export Bank Book Excel. Please try again.');
+        } finally {
+            setExportingExcel(false);
+        }
+    };
+
+    const handleDownloadCashExcel = async () => {
+        if (displayedCashTransactions.length === 0) {
+            alert('No cash transactions found for the current filter to export.');
+            return;
+        }
+        setExportingExcel(true);
+        try {
+            await exportCashBookExcel({
+                transactions: displayedCashTransactions,
+                cashBalanceMap,
+                cashStats,
+                hasActiveFilters: hasActiveCashFilters,
+                companyName: selectedCompany?.name || 'Company',
+                periodLabel: cashPeriodLabel,
+                periodSlug: cashPeriodSlug,
+                typeFilter,
+                cashCategoryFilter,
+                cashPartyFilter,
+                searchTerm,
+                formatParticulars,
+                formatTourDate,
+                resolveReceiptUrl
+            });
+        } catch (err) {
+            console.error('Error exporting cash book excel:', err);
+            alert('Failed to export Cash Book Excel. Please try again.');
+        } finally {
+            setExportingExcel(false);
+        }
+    };
 
     useEffect(() => {
         if (selectedCompany?._id) {
@@ -1471,6 +1560,28 @@ const BankBook = ({ initialTab = 'bank' }) => {
                         </div>
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                             <button
+                                type="button"
+                                disabled={exportingExcel}
+                                onClick={handleDownloadBankExcel}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                    background: 'rgba(20, 184, 166, 0.14)',
+                                    color: '#2dd4bf',
+                                    fontWeight: '800',
+                                    padding: '12px 18px',
+                                    borderRadius: '12px',
+                                    border: '1px solid rgba(45, 212, 191, 0.35)',
+                                    cursor: exportingExcel ? 'wait' : 'pointer',
+                                    fontSize: '13px',
+                                    opacity: exportingExcel ? 0.7 : 1
+                                }}
+                                title="Download current Bank Book ledger as Excel (.xlsx)"
+                            >
+                                <Download size={16} /> {exportingExcel ? 'Exporting...' : 'Download Excel'}
+                            </button>
+                            <button
                                 onClick={handleOpenAddBank}
                                 style={{
                                     display: 'flex',
@@ -1833,14 +1944,14 @@ const BankBook = ({ initialTab = 'bank' }) => {
                                             Loading bank entries...
                                         </td>
                                     </tr>
-                                ) : sortedBankTransactions.filter(tx => typeFilter === 'ALL' ? true : tx.type === typeFilter).length === 0 ? (
+                                ) : displayedBankTransactions.length === 0 ? (
                                     <tr>
                                         <td colSpan="10" style={{ padding: '50px', textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontSize: '14px' }}>
                                             No bank transactions found for this filter. Click "+ Record Bank Entry" to log a credit or debit.
                                         </td>
                                     </tr>
                                 ) : (
-                                    sortedBankTransactions.filter(tx => typeFilter === 'ALL' ? true : tx.type === typeFilter).map(tx => {
+                                    displayedBankTransactions.map(tx => {
                                         const isIn = tx.type === 'IN';
                                         return (
                                             <tr key={tx._id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
@@ -2022,6 +2133,28 @@ const BankBook = ({ initialTab = 'bank' }) => {
                             </p>
                         </div>
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                disabled={exportingExcel}
+                                onClick={handleDownloadCashExcel}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                    background: 'rgba(20, 184, 166, 0.14)',
+                                    color: '#2dd4bf',
+                                    fontWeight: '800',
+                                    padding: '12px 18px',
+                                    borderRadius: '12px',
+                                    border: '1px solid rgba(45, 212, 191, 0.35)',
+                                    cursor: exportingExcel ? 'wait' : 'pointer',
+                                    fontSize: '13px',
+                                    opacity: exportingExcel ? 0.7 : 1
+                                }}
+                                title="Download current Cash Book ledger as Excel (.xlsx)"
+                            >
+                                <Download size={16} /> {exportingExcel ? 'Exporting...' : 'Download Excel'}
+                            </button>
                             <button
                                 type="button"
                                 onClick={() => {

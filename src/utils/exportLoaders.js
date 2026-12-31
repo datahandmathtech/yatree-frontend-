@@ -7,6 +7,11 @@ export const loadXLSX = async () => {
     return mod?.utils ? mod : (mod?.default || mod);
 };
 
+export const loadStyledXLSX = async () => {
+    const mod = await import('xlsx-js-style');
+    return mod?.utils ? mod : (mod?.default || mod);
+};
+
 export const loadJsPDF = async () => {
     const [jsPdfMod, autoTableMod] = await Promise.all([
         import('jspdf'),
